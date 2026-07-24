@@ -96,6 +96,10 @@ struct RendererCreateInfo {
     ShaderPaths shaders{};
 };
 
+struct RendererCreateResult;
+
+[[nodiscard]] auto create_renderer(RendererCreateInfo create_info) -> RendererCreateResult;
+
 class Renderer final {
   public:
     class Impl;
@@ -118,7 +122,7 @@ class Renderer final {
     std::unique_ptr<Impl> implementation_;
 
     friend struct RendererCreateResult;
-    friend auto create_renderer(RendererCreateInfo create_info) -> struct RendererCreateResult;
+    friend auto create_renderer(RendererCreateInfo create_info) -> RendererCreateResult;
 };
 
 struct RendererCreateResult {
@@ -128,7 +132,5 @@ struct RendererCreateResult {
 
     [[nodiscard]] auto succeeded() const noexcept -> bool { return renderer != nullptr; }
 };
-
-[[nodiscard]] auto create_renderer(RendererCreateInfo create_info) -> RendererCreateResult;
 
 } // namespace arpg::renderer

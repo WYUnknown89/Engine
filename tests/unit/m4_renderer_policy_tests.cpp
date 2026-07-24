@@ -5,8 +5,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 
 namespace {
+
+TEST_CASE("M4 renderer factory has the namespace-level public signature", "[unit][m4][renderer]") {
+    using RendererFactory = arpg::renderer::RendererCreateResult (*)(arpg::renderer::RendererCreateInfo);
+    STATIC_REQUIRE((std::is_same_v<decltype(&arpg::renderer::create_renderer), RendererFactory>));
+}
 
 TEST_CASE("M4 physical device ranking is deterministic", "[unit][m4][renderer]") {
     using arpg::renderer::detail::DeviceRank;
