@@ -189,6 +189,7 @@ if(ARPG_BUILD_DESKTOP_CLIENT)
         PRIVATE
             arpg::project_options
             arpg::renderer_vulkan
+            Vulkan::Headers
             Catch2::Catch2WithMain
     )
     arpg_enable_project_warnings(arpg_m4_renderer_policy_tests)
