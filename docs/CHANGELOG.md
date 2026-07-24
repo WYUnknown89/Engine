@@ -1,5 +1,21 @@
 # Changelog
 
+## M4 – Vulkan Renderer Foundation In Progress
+
+### Added
+
+-   Accepted ADR-0012 and began the platform-owned Vulkan surface capability,
+    Vulkan 1.3 renderer, offline shader, indexed cube, depth, camera, policy
+    test, integration, and benchmark implementation.
+-   Added explicit desktop/headless target separation and Linux lavapipe
+    integration/resize CI coverage.
+
+### Status
+
+-   The local implementation matrix passed. Branch CI and independent
+    committed-code review remain open; M4 is not complete, has not been merged,
+    and M5 has not begun.
+
 ## M3 – ECS Foundation Complete
 
 ### Completed
@@ -18,7 +34,7 @@
 -   M3 was merged to `main` by merge commit
     `678c24692cb23a6ad890adca3724750d1696e3fc`; final `main` CI passed and M3 is
     complete.
--   M4 implementation has not begun and is not authorized.
+-   At M3 closure, M4 implementation had not begun and was not authorized.
 
 ## M2 – Memory, Logging and Diagnostics Foundation Complete
 

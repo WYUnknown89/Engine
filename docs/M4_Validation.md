@@ -1,0 +1,164 @@
+# M4 Vulkan Renderer Validation
+
+## Status
+
+**Implementation in progress on `m4-vulkan-renderer`.**
+
+This document records implementation evidence only. M4 is not complete and has
+not been merged to `main`.
+
+## Implemented contracts
+
+- Platform-owned Vulkan surface capability with no renderer-to-GLFW window
+  access and no platform-to-renderer dependency.
+- Vulkan 1.3 instance/device setup, deterministic device and queue selection,
+  dynamic rendering, synchronization2, two frame slots, and per-image
+  render-finished semaphores.
+- Deterministic swapchain, depth-format, and memory-type policies with
+  resize/out-of-date/suboptimal/surface-loss handling.
+- Offline GLSL-to-SPIR-V compilation and validation.
+- Indexed coloured cube, camera descriptor, depth attachment, and
+  synchronization-correct repeated presentation.
+- Concrete dedicated GPU allocation and measured prepared-frame CPU/GPU
+  allocation counters.
+- Headless exclusion of the desktop capability and all renderer dependencies.
+
+## Local validation
+
+Validated on Zorin OS/Linux on 2026-07-24.
+
+### GCC Debug
+
+Commands:
+
+```bash
+cmake --preset linux-gcc-debug --fresh
+cmake --build --preset linux-gcc-debug --parallel
+ctest --preset linux-gcc-debug --output-on-failure
+```
+
+Result: passed configure/build and 83/83 CTest cases. This includes 10 M4 pure
+policy/contract cases; all M0–M3 regression cases remained green.
+
+### Clang Debug, formatting, and static analysis
+
+Commands:
+
+```bash
+cmake --preset linux-clang-debug --fresh
+cmake --build --preset linux-clang-debug --parallel
+ctest --preset linux-clang-debug --output-on-failure
+cmake --build --preset linux-clang-debug --target format-check
+cmake --build --preset linux-clang-debug --target tidy
+```
+
+Result: passed configure/build, 83/83 CTest cases, format-check, and clang-tidy
+over all 40 registered project source files.
+
+### GCC Release
+
+Commands:
+
+```bash
+cmake --preset linux-gcc-release --fresh
+cmake --build --preset linux-gcc-release --parallel
+ctest --preset linux-gcc-release --output-on-failure
+```
+
+Result: passed configure/build and 82/82 CTest cases with the repository warning
+policy and `-Werror`.
+
+### Headless GCC Debug
+
+Commands:
+
+```bash
+cmake --preset linux-gcc-headless-debug --fresh
+test ! -d build/linux-gcc-headless-debug/_deps/glfw-src
+test ! -d build/linux-gcc-headless-debug/_deps/glm-src
+test ! -d build/linux-gcc-headless-debug/_deps/volk-src
+test ! -d build/linux-gcc-headless-debug/_deps/vulkan_headers-src
+test ! -e build/linux-gcc-headless-debug/core-engine/renderer
+cmake --build --preset linux-gcc-headless-debug --parallel
+ctest --preset linux-gcc-headless-debug --output-on-failure
+```
+
+Result: dependency absence checks passed, followed by a clean build and 69/69
+CTest cases. The headless graph contains no desktop capability, GLFW, GLM,
+volk, Vulkan-Headers, shaders, renderer, or M4 renderer tests.
+
+## Vulkan integration and client smoke
+
+Mesa lavapipe was selected explicitly with
+`VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json`.
+
+```bash
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  xvfb-run -a ./build/linux-gcc-debug/tests/arpg_m4_vulkan_integration
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  xvfb-run -a ./build/linux-gcc-debug/apps/arpg-client/arpg_client \
+    --smoke-presented-frames=120
+```
+
+Integration result:
+
+```text
+m4_vulkan_integration device="llvmpipe (LLVM 20.1.8, 256 bits)" api=4211042 shader_failure_verified=true submitted=120 presented=120 expected_presented=120 validation_enabled=true validation_errors=0 cpu_allocations=1 gpu_allocations=8 passed=true
+```
+
+Client result: 120 submitted and presented frames, zero validation errors, one
+initial renderer-owned CPU allocation, and eight initial GPU allocations.
+
+The same integration executable was run without an ICD override on the
+machine's physical Vulkan device:
+
+```text
+m4_vulkan_integration device="AMD Radeon RX 9070 XT (RADV GFX1201)" api=4211042 shader_failure_verified=true submitted=120 presented=120 expected_presented=120 validation_enabled=true validation_errors=0 cpu_allocations=1 gpu_allocations=8 passed=true
+```
+
+The native client also passed 120 submitted/presented frames with zero
+validation errors. The integration first verifies that a missing SPIR-V path
+fails explicitly with `RendererError::shader_failure`, then exercises the valid
+renderer through clean shutdown.
+
+The local host does not provide `xdotool`/a test window manager, so automated
+resize/minimise/restore was not runnable locally. The Linux CI smoke installs
+`xdotool` and Openbox and performs repeated resizes, a minimise/event-wait
+interval, restore, and continued presentation under forced lavapipe. That gate
+remains pending until the branch is pushed. An attempted local Xwayland screen
+capture returned `X_GetImage BadMatch`; physical presentation and validation
+passed, but no automated image capture is claimed.
+
+## Release benchmark
+
+Command:
+
+```bash
+VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  xvfb-run -a ./build/linux-gcc-release/tests/arpg_m4_renderer_benchmark
+```
+
+Output:
+
+```text
+m4_renderer_benchmark compiler=gcc-13.3.0 build=Release device="llvmpipe (LLVM 20.1.8, 256 bits)" api=4211042 driver=109056005 surface_format=50 present_mode=1 swapchain_images=4 frame_slots=2 warmup_presentations=120 frames_per_sample=120 samples=9 measured_presentations=1080 expected_presentations=1080 presentations_verified=true median_batch_ns=61686899 p95_batch_ns=66247419 median_ns_per_presented_frame=514057.492 median_presentations_per_second=1945.308 validation_errors=0 measured_cpu_allocations=0 measured_gpu_allocations=0 passed=true
+```
+
+The benchmark excludes 120 warm-up presentations, measures nine batches of 120,
+and applies no timing threshold. Correctness requires 1,080/1,080 measured
+presentations, no validation-error increase, and zero measured renderer-owned
+CPU/GPU allocations; all passed.
+
+## Repository checks
+
+`git diff --check` passed before the implementation commit. The working tree is
+required to be clean after that commit is created.
+
+## Pending gates
+
+- branch CI;
+- CI resize/minimise/restore automation;
+- Windows MSVC configure/build/test; native Windows Vulkan presentation remains
+  conditional on an available ICD and is otherwise a manual closure gate;
+- independent committed-code/architecture review;
+- later closure commit, manual merge to `main`, and final `main` CI.

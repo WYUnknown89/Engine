@@ -173,3 +173,49 @@ add_executable(arpg_m3_ecs_benchmark ${ARPG_M3_ECS_BENCHMARK_SOURCES})
 target_link_libraries(arpg_m3_ecs_benchmark PRIVATE arpg::project_options arpg::core_engine)
 arpg_enable_project_warnings(arpg_m3_ecs_benchmark)
 arpg_register_format_sources(${ARPG_M3_ECS_BENCHMARK_SOURCES})
+
+if(ARPG_BUILD_DESKTOP_CLIENT)
+    set(ARPG_M4_RENDERER_POLICY_SOURCES
+        unit/m4_renderer_policy_tests.cpp
+    )
+    add_executable(arpg_m4_renderer_policy_tests ${ARPG_M4_RENDERER_POLICY_SOURCES})
+    target_include_directories(
+        arpg_m4_renderer_policy_tests
+        PRIVATE
+            "${CMAKE_SOURCE_DIR}/core-engine/renderer/src"
+    )
+    target_link_libraries(
+        arpg_m4_renderer_policy_tests
+        PRIVATE
+            arpg::project_options
+            arpg::renderer_vulkan
+            Catch2::Catch2WithMain
+    )
+    arpg_enable_project_warnings(arpg_m4_renderer_policy_tests)
+    arpg_register_format_sources(${ARPG_M4_RENDERER_POLICY_SOURCES})
+    catch_discover_tests(arpg_m4_renderer_policy_tests PROPERTIES LABELS "unit;m4;renderer")
+
+    add_executable(arpg_m4_vulkan_integration integration/m4_vulkan_integration.cpp)
+    target_link_libraries(
+        arpg_m4_vulkan_integration
+        PRIVATE
+            arpg::project_options
+            arpg::platform_glfw
+            arpg::renderer_vulkan
+    )
+    arpg_attach_m4_shaders(arpg_m4_vulkan_integration)
+    arpg_enable_project_warnings(arpg_m4_vulkan_integration)
+    arpg_register_format_sources(integration/m4_vulkan_integration.cpp)
+
+    add_executable(arpg_m4_renderer_benchmark performance/m4_renderer_benchmark.cpp)
+    target_link_libraries(
+        arpg_m4_renderer_benchmark
+        PRIVATE
+            arpg::project_options
+            arpg::platform_glfw
+            arpg::renderer_vulkan
+    )
+    arpg_attach_m4_shaders(arpg_m4_renderer_benchmark)
+    arpg_enable_project_warnings(arpg_m4_renderer_benchmark)
+    arpg_register_format_sources(performance/m4_renderer_benchmark.cpp)
+endif()

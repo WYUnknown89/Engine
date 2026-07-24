@@ -6,15 +6,19 @@
 
 ## Status
 
-**Not started / planning gate**
+**Implementation in progress**
 
 M0 through M3 are complete. M3 implementation, validation, independent review,
 closure-branch CI, manual merge, and final `main` CI have passed. `main` is the
-current known-good M3-complete baseline. M4 implementation is not authorized.
+current known-good M3-complete baseline. The independently reviewed M4
+architecture is accepted, implementation is authorized, and work is active on
+the milestone branch. Implementation and the local validation matrix have
+passed. M4 has not passed branch CI or independent committed-code review and is
+not complete.
 
 ## Current Branch
 
-`main`
+`m4-vulkan-renderer`
 
 ## Repository
 
@@ -25,6 +29,9 @@ current known-good M3-complete baseline. M4 implementation is not authorized.
 - `678c24692cb23a6ad890adca3724750d1696e3fc` – Merge branch `m3-ecs`; the
   M3-complete `main` baseline passed final
   [Engine validation run 30014888615](https://github.com/WYUnknown89/Engine/actions/runs/30014888615).
+- `b9df73049a624fc8a9568c48530209e43ab99364` – post-M3 governance
+  finalisation and the exact baseline from which `m4-vulkan-renderer` was
+  created. The M4 implementation commit is pending local validation.
 
 ## Validation Status
 
@@ -125,6 +132,11 @@ have passed.
 None. M3 implementation, local validation, branch CI, Windows validation,
 independent review, closure-branch CI, manual merge, and final `main` CI passed.
 
+## M4 Blockers
+
+Branch CI, Windows validation/native presentation evidence, independent
+committed-code review, closure, manual merge, and final `main` CI remain open.
+
 ## Last Issue Identified
 
 Independent M3 review identified transactional entity creation, const-query
@@ -134,16 +146,15 @@ final review passed with no remaining implementation findings.
 
 ## Exact Next Action
 
-Prepare the M4 plan, obtain independent architecture review, and secure explicit
-approval before creating an M4 branch or beginning implementation.
+Push the committed `m4-vulkan-renderer` implementation manually, allow GitHub
+Actions to run, and obtain independent committed-code/architecture review.
 
 ## Next Milestone
 
 **M4 – Vulkan Renderer**
 
-**Not started / planning gate.** M4 implementation must not begin until its
-planning and independent architecture-review gates pass and the plan is
-explicitly approved.
+**Implementation in progress.** Do not mark M4 complete or begin M5 until the
+implementation, review, closure, merge, and final `main` CI gates pass.
 
 ## Agent Handover Instructions
 

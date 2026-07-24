@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential cmake ninja-build pkg-config xvfb \
+            build-essential cmake ninja-build pkg-config xvfb xdotool openbox mesa-vulkan-drivers \
             libvulkan-dev vulkan-tools vulkan-validationlayers \
             glslc glslang-tools spirv-tools \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
@@ -43,8 +43,44 @@ jobs:
         run: cmake --preset linux-gcc-debug --fresh
       - name: Build
         run: cmake --build --preset linux-gcc-debug --parallel
-      - name: GLFW desktop smoke
-        run: xvfb-run -a ./build/linux-gcc-debug/apps/arpg-client/arpg_client --smoke-ticks=5
+      - name: Select lavapipe
+        run: |
+          LVP_ICD="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -n "$LVP_ICD"
+          echo "VK_DRIVER_FILES=$LVP_ICD" >> "$GITHUB_ENV"
+      - name: Vulkan runtime summary
+        run: xvfb-run -a vulkaninfo --summary
+      - name: Vulkan renderer integration
+        run: xvfb-run -a ./build/linux-gcc-debug/tests/arpg_m4_vulkan_integration
+      - name: Vulkan client smoke
+        run: xvfb-run -a ./build/linux-gcc-debug/apps/arpg-client/arpg_client --smoke-presented-frames=120
+      - name: Repeated resize smoke
+        run: |
+          xvfb-run -a bash -eu -o pipefail -c '
+            openbox >/tmp/arpg-openbox.log 2>&1 &
+            WM_PID=$!
+            ./build/linux-gcc-debug/apps/arpg-client/arpg_client \
+              --resize-smoke-presented-frames=10000 &
+            APP_PID=$!
+            trap "kill $APP_PID $WM_PID 2>/dev/null || true" EXIT
+            WINDOW_ID=""
+            for unused in $(seq 1 100); do
+              WINDOW_ID="$(xdotool search --name "ARPG Engine" 2>/dev/null | head -n 1 || true)"
+              if [ -n "$WINDOW_ID" ]; then break; fi
+              sleep 0.02
+            done
+            test -n "$WINDOW_ID"
+            xdotool windowsize "$WINDOW_ID" 1024 640
+            xdotool windowsize "$WINDOW_ID" 800 600
+            xdotool windowsize "$WINDOW_ID" 1280 720
+            xdotool windowminimize --sync "$WINDOW_ID"
+            sleep 0.2
+            xdotool windowmap --sync "$WINDOW_ID"
+            xdotool windowsize "$WINDOW_ID" 960 540
+            wait "$APP_PID"
+            kill "$WM_PID"
+            trap - EXIT
+          '
 
   ubuntu-clang-debug:
     name: Ubuntu Clang Debug
@@ -79,7 +115,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential cmake ninja-build pkg-config \
+            build-essential cmake ninja-build pkg-config xvfb mesa-vulkan-drivers \
             libvulkan-dev vulkan-tools vulkan-validationlayers \
             glslc glslang-tools spirv-tools \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
@@ -89,12 +125,19 @@ jobs:
         run: cmake --build --preset linux-gcc-release --parallel
       - name: Test
         run: ctest --preset linux-gcc-release --output-on-failure
+      - name: Select lavapipe
+        run: |
+          LVP_ICD="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -quit)"
+          test -n "$LVP_ICD"
+          echo "VK_DRIVER_FILES=$LVP_ICD" >> "$GITHUB_ENV"
       - name: M2 allocator stress
         run: ctest --test-dir build/linux-gcc-release --output-on-failure -R "^M2 allocator stress preserves bounded fixed storage$"
       - name: M2 allocator benchmark
         run: ./build/linux-gcc-release/tests/arpg_m2_allocator_benchmark
       - name: M3 ECS benchmark
         run: ./build/linux-gcc-release/tests/arpg_m3_ecs_benchmark
+      - name: M4 renderer benchmark
+        run: xvfb-run -a ./build/linux-gcc-release/tests/arpg_m4_renderer_benchmark
 
   ubuntu-gcc-headless-debug:
     name: Ubuntu GCC Headless Debug
@@ -105,6 +148,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends build-essential cmake ninja-build
       - name: Configure
         run: cmake --preset linux-gcc-headless-debug --fresh
+      - name: Verify renderer dependencies are absent
+        run: |
+          test ! -d build/linux-gcc-headless-debug/_deps/glfw-src
+          test ! -d build/linux-gcc-headless-debug/_deps/glm-src
+          test ! -d build/linux-gcc-headless-debug/_deps/volk-src
+          test ! -d build/linux-gcc-headless-debug/_deps/vulkan_headers-src
+          test ! -e build/linux-gcc-headless-debug/core-engine/renderer
       - name: Build
         run: cmake --build --preset linux-gcc-headless-debug --parallel
       - name: Test
@@ -140,4 +190,4 @@ jobs:
         run: ctest --preset windows-msvc-debug --output-on-failure
       - name: GLFW desktop smoke
         shell: pwsh
-        run: '& .\build\windows-msvc-debug\apps\arpg-client\Debug\arpg_client.exe --smoke-ticks=5'
+        run: '& .\build\windows-msvc-debug\apps\arpg-client\Debug\arpg_client.exe --platform-smoke-ticks=5'

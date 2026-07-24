@@ -18,6 +18,7 @@ context.
 | ADR-0009 | Platform loop, input, and lifetime contracts | Accepted |
 | ADR-0010 | Memory, logging, and diagnostics contracts | Accepted |
 | ADR-0011 | ECS foundation contracts | Accepted |
+| ADR-0012 | Vulkan renderer foundation | Accepted |
 
 The audit's “Locked Architecture Decisions” section is binding unless a later
 accepted ADR explicitly supersedes a decision.
