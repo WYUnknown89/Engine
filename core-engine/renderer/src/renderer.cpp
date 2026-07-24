@@ -5,6 +5,10 @@
 #include "arpg/platform/vulkan_surface_capability.hpp"
 #include "detail/dedicated_gpu_allocator.hpp"
 #include "detail/renderer_policy.hpp"
+#include "detail/shader_loader.hpp"
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+#include "detail/renderer_test_hooks.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -13,7 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
+#include <exception>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -32,7 +36,6 @@ namespace {
 
 constexpr std::uint32_t frame_slot_count = 2U;
 constexpr std::uint32_t cube_index_count = 36U;
-constexpr std::size_t maximum_shader_bytes = std::size_t{1024U} * 1024U;
 constexpr const char* portability_subset_extension_name = "VK_KHR_portability_subset";
 
 template <typename Structure> [[nodiscard]] auto vk_structure(const VkStructureType type) noexcept -> Structure {
@@ -48,6 +51,50 @@ template <typename Handle> [[nodiscard]] auto handle_value(const Handle handle) 
         return static_cast<std::uint64_t>(handle);
     }
 }
+
+template <typename Callback> class ScopeExit final {
+  public:
+    explicit ScopeExit(Callback callback) noexcept : callback_(std::move(callback)) {}
+    ~ScopeExit() noexcept { callback_(); }
+
+    ScopeExit(const ScopeExit&) = delete;
+    auto operator=(const ScopeExit&) -> ScopeExit& = delete;
+
+  private:
+    Callback callback_;
+};
+
+template <typename Callback> [[nodiscard]] auto make_scope_exit(Callback callback) noexcept -> ScopeExit<Callback> {
+    return ScopeExit<Callback>{std::move(callback)};
+}
+
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+struct RendererTestState {
+    detail::testing::RecreationAllocationPoint failure_point{detail::testing::RecreationAllocationPoint::none};
+    detail::testing::SwapchainLifetimeObservations observations{};
+    bool force_recreation{false};
+};
+
+[[nodiscard]] auto renderer_test_state() noexcept -> RendererTestState& {
+    static RendererTestState state{};
+    return state;
+}
+
+void recreation_allocation_checkpoint(const detail::testing::RecreationAllocationPoint point) {
+    auto& state = renderer_test_state();
+    if (state.failure_point == point) {
+        state.failure_point = detail::testing::RecreationAllocationPoint::none;
+        throw std::bad_alloc{};
+    }
+}
+
+[[nodiscard]] auto consume_forced_recreation() noexcept -> bool {
+    auto& state = renderer_test_state();
+    const auto forced = state.force_recreation;
+    state.force_recreation = false;
+    return forced;
+}
+#endif
 
 class CountingMemoryResource final : public std::pmr::memory_resource {
   public:
@@ -122,6 +169,18 @@ struct SwapchainState {
     std::pmr::vector<SwapchainImage> images;
 };
 
+void swap_swapchain_states(SwapchainState& left, SwapchainState& right) noexcept {
+    using std::swap;
+    swap(left.handle, right.handle);
+    swap(left.format, right.format);
+    swap(left.colour_space, right.colour_space);
+    swap(left.present_mode, right.present_mode);
+    swap(left.extent, right.extent);
+    swap(left.source_width, right.source_width);
+    swap(left.source_height, right.source_height);
+    left.images.swap(right.images);
+}
+
 struct Vertex {
     std::array<float, 3U> position{};
     std::array<float, 3U> colour{};
@@ -150,38 +209,25 @@ constexpr std::array<std::uint32_t, cube_index_count> cube_indices{
                        [name](const auto& extension) { return std::strcmp(extension.extensionName, name) == 0; });
 }
 
-[[nodiscard]] auto finite_matrix(const Matrix4& matrix) noexcept -> bool {
-    return std::all_of(matrix.elements.begin(), matrix.elements.end(),
-                       [](const float value) { return std::isfinite(value); });
-}
-
-[[nodiscard]] auto load_spirv(const std::filesystem::path& path, std::string& error) -> std::vector<std::uint32_t> {
-    std::ifstream stream{path, std::ios::binary | std::ios::ate};
-    if (!stream) {
-        error = "Failed to open SPIR-V file: " + path.string();
-        return {};
-    }
-    const auto end = stream.tellg();
-    if (end <= 0) {
-        error = "SPIR-V file is empty: " + path.string();
-        return {};
-    }
-    const auto bytes = static_cast<std::uint64_t>(end);
-    if (bytes > maximum_shader_bytes || bytes % sizeof(std::uint32_t) != 0U) {
-        error = "SPIR-V file has an invalid size: " + path.string();
-        return {};
-    }
-    std::vector<std::uint32_t> words(static_cast<std::size_t>(bytes / sizeof(std::uint32_t)));
-    stream.seekg(0, std::ios::beg);
-    stream.read(reinterpret_cast<char*>(words.data()), static_cast<std::streamsize>(bytes));
-    if (!stream || words.empty() || words.front() != 0x07230203U) {
-        error = "SPIR-V file is truncated or has invalid magic: " + path.string();
-        return {};
-    }
-    return words;
-}
-
 } // namespace
+
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+namespace detail::testing {
+
+void reset_swapchain_lifetime_observations() noexcept { renderer_test_state() = {}; }
+
+auto swapchain_lifetime_observations() noexcept -> SwapchainLifetimeObservations {
+    return renderer_test_state().observations;
+}
+
+void force_next_swapchain_recreation() noexcept { renderer_test_state().force_recreation = true; }
+
+void fail_next_recreation_allocation_at(const RecreationAllocationPoint point) noexcept {
+    renderer_test_state().failure_point = point;
+}
+
+} // namespace detail::testing
+#endif
 
 class Renderer::Impl {
   public:
@@ -230,6 +276,7 @@ class Renderer::Impl {
     [[nodiscard]] auto create_frame_resources() -> bool;
     [[nodiscard]] auto create_cube() -> bool;
     [[nodiscard]] auto recreate_swapchain(bool count_recreation) noexcept -> bool;
+    [[nodiscard]] auto recreate_swapchain_transaction(bool count_recreation) -> bool;
     [[nodiscard]] auto recover_surface() noexcept -> bool;
     [[nodiscard]] auto create_pipeline(PipelineFormats formats, VkPipeline& output) -> bool;
     [[nodiscard]] auto create_buffer(BufferCreateRequest request, Buffer& output) -> bool;
@@ -293,6 +340,7 @@ class Renderer::Impl {
     SwapchainState swapchain_;
     bool initialized_{false};
     bool fatal_{false};
+    bool surface_recovery_attempted_{false};
 };
 
 void Renderer::Impl::set_error(const RendererError error, const std::string_view message) noexcept {
@@ -494,7 +542,8 @@ auto Renderer::Impl::select_physical_device() -> bool {
             reason_length += count;
         };
 
-        if (candidate.properties.apiVersion < VK_API_VERSION_1_3) {
+        const auto api_supported = candidate.properties.apiVersion >= VK_API_VERSION_1_3;
+        if (!api_supported) {
             reject("API below 1.3");
         }
 
@@ -503,10 +552,12 @@ auto Renderer::Impl::select_physical_device() -> bool {
         auto features = vk_structure<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
         features.pNext = &features13;
         vkGetPhysicalDeviceFeatures2(device, &features);
-        if (features13.dynamicRendering != VK_TRUE) {
+        const auto dynamic_rendering = features13.dynamicRendering == VK_TRUE;
+        const auto synchronization2 = features13.synchronization2 == VK_TRUE;
+        if (!dynamic_rendering) {
             reject("dynamic rendering missing");
         }
-        if (features13.synchronization2 != VK_TRUE) {
+        if (!synchronization2) {
             reject("synchronization2 missing");
         }
 
@@ -514,7 +565,8 @@ auto Renderer::Impl::select_physical_device() -> bool {
         static_cast<void>(vkEnumerateDeviceExtensionProperties(device, nullptr, &extension_count, nullptr));
         std::vector<VkExtensionProperties> extensions(extension_count);
         static_cast<void>(vkEnumerateDeviceExtensionProperties(device, nullptr, &extension_count, extensions.data()));
-        if (!contains_extension(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
+        const auto has_swapchain_extension = contains_extension(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+        if (!has_swapchain_extension) {
             reject("VK_KHR_swapchain missing");
         }
         candidate.portability_subset = contains_extension(extensions, portability_subset_extension_name);
@@ -533,7 +585,8 @@ auto Renderer::Impl::select_physical_device() -> bool {
             };
         }
         candidate.queues = detail::select_queue_families(family_info);
-        if (!candidate.queues.valid) {
+        const auto has_queues = candidate.queues.valid;
+        if (!has_queues) {
             reject("graphics/present queues missing");
         }
 
@@ -541,7 +594,9 @@ auto Renderer::Impl::select_physical_device() -> bool {
         std::uint32_t mode_count = 0U;
         static_cast<void>(vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface_, &format_count, nullptr));
         static_cast<void>(vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface_, &mode_count, nullptr));
-        if (format_count == 0U || mode_count == 0U) {
+        const auto has_surface_formats = format_count != 0U;
+        const auto has_present_modes = mode_count != 0U;
+        if (!has_surface_formats || !has_present_modes) {
             reject("swapchain surface support incomplete");
         }
 
@@ -554,7 +609,8 @@ auto Renderer::Impl::select_physical_device() -> bool {
             depth_features[index] = format_properties.optimalTilingFeatures;
         }
         candidate.depth_format = detail::select_depth_format(depth_features);
-        if (candidate.depth_format == VK_FORMAT_UNDEFINED) {
+        const auto has_depth_attachment = candidate.depth_format != VK_FORMAT_UNDEFINED;
+        if (!has_depth_attachment) {
             reject("depth attachment format missing");
         }
 
@@ -578,9 +634,22 @@ auto Renderer::Impl::select_physical_device() -> bool {
             }
         }
 
+        const detail::DeviceCapabilities capabilities{
+            .api_version = candidate.properties.apiVersion,
+            .dynamic_rendering = dynamic_rendering,
+            .synchronization2 = synchronization2,
+            .swapchain_extension = has_swapchain_extension,
+            .graphics_and_present_queues = has_queues,
+            .surface_formats = has_surface_formats,
+            .present_modes = has_present_modes,
+            .depth_attachment = has_depth_attachment,
+            .host_visible_memory = has_host_visible,
+            .device_local_memory = has_device_local,
+        };
+        const auto suitable = detail::device_is_suitable(capabilities);
         std::array<char, 768U> diagnostic{};
         const auto written =
-            reason_length == 0U
+            suitable
                 ? std::snprintf(diagnostic.data(), diagnostic.size(), "device=%s accepted api=%u.%u.%u",
                                 candidate.properties.deviceName, VK_API_VERSION_MAJOR(candidate.properties.apiVersion),
                                 VK_API_VERSION_MINOR(candidate.properties.apiVersion),
@@ -588,11 +657,11 @@ auto Renderer::Impl::select_physical_device() -> bool {
                 : std::snprintf(diagnostic.data(), diagnostic.size(), "device=%s rejected reasons=%.*s",
                                 candidate.properties.deviceName, static_cast<int>(reason_length), reason.data());
         if (written > 0) {
-            log(reason_length == 0U ? logging::LogSeverity::info : logging::LogSeverity::warning,
+            log(suitable ? logging::LogSeverity::info : logging::LogSeverity::warning,
                 std::string_view{diagnostic.data(),
                                  std::min(static_cast<std::size_t>(written), diagnostic.size() - 1U)});
         }
-        if (reason_length == 0U) {
+        if (suitable) {
             candidates.push_back(candidate);
         }
     }
@@ -1005,25 +1074,24 @@ auto Renderer::Impl::create_cube() -> bool {
 }
 
 auto Renderer::Impl::create_pipeline(const PipelineFormats formats, VkPipeline& output) -> bool {
-    std::string shader_error;
-    auto vertex_words = load_spirv(shader_paths_.vertex, shader_error);
-    if (vertex_words.empty()) {
-        set_error(RendererError::shader_failure, shader_error);
+    auto vertex_shader = detail::load_spirv_file(shader_paths_.vertex);
+    if (!vertex_shader.succeeded()) {
+        set_error(RendererError::shader_failure, detail::spirv_load_error_message(vertex_shader.error));
         return false;
     }
-    auto fragment_words = load_spirv(shader_paths_.fragment, shader_error);
-    if (fragment_words.empty()) {
-        set_error(RendererError::shader_failure, shader_error);
+    auto fragment_shader = detail::load_spirv_file(shader_paths_.fragment);
+    if (!fragment_shader.succeeded()) {
+        set_error(RendererError::shader_failure, detail::spirv_load_error_message(fragment_shader.error));
         return false;
     }
     VkShaderModule vertex_module = VK_NULL_HANDLE;
     VkShaderModule fragment_module = VK_NULL_HANDLE;
     auto vertex_info = vk_structure<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-    vertex_info.codeSize = vertex_words.size() * sizeof(std::uint32_t);
-    vertex_info.pCode = vertex_words.data();
+    vertex_info.codeSize = vertex_shader.words.size() * sizeof(std::uint32_t);
+    vertex_info.pCode = vertex_shader.words.data();
     auto fragment_info = vk_structure<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-    fragment_info.codeSize = fragment_words.size() * sizeof(std::uint32_t);
-    fragment_info.pCode = fragment_words.data();
+    fragment_info.codeSize = fragment_shader.words.size() * sizeof(std::uint32_t);
+    fragment_info.pCode = fragment_shader.words.data();
     bool success = device_table_.vkCreateShaderModule(device_, &vertex_info, nullptr, &vertex_module) == VK_SUCCESS &&
                    device_table_.vkCreateShaderModule(device_, &fragment_info, nullptr, &fragment_module) == VK_SUCCESS;
     if (!success) {
@@ -1110,6 +1178,10 @@ auto Renderer::Impl::create_pipeline(const PipelineFormats formats, VkPipeline& 
     if (success && device_table_.vkCreateGraphicsPipelines(device_, pipeline_cache_, 1U, &pipeline_info, nullptr,
                                                            &output) != VK_SUCCESS) {
         set_error(RendererError::shader_failure, "Dynamic-rendering graphics pipeline creation failed");
+        if (output != VK_NULL_HANDLE) {
+            device_table_.vkDestroyPipeline(device_, output, nullptr);
+            output = VK_NULL_HANDLE;
+        }
         success = false;
     }
     if (fragment_module != VK_NULL_HANDLE) {
@@ -1128,6 +1200,12 @@ void Renderer::Impl::destroy_swapchain(SwapchainState& state) noexcept {
         return;
     }
     for (auto& image : state.images) {
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+        if (image.view != VK_NULL_HANDLE && image.depth.handle != VK_NULL_HANDLE &&
+            image.depth.view != VK_NULL_HANDLE && image.render_finished != VK_NULL_HANDLE) {
+            ++renderer_test_state().observations.image_resource_sets_destroyed;
+        }
+#endif
         if (image.render_finished != VK_NULL_HANDLE) {
             device_table_.vkDestroySemaphore(device_, image.render_finished, nullptr);
         }
@@ -1139,11 +1217,28 @@ void Renderer::Impl::destroy_swapchain(SwapchainState& state) noexcept {
     state.images.clear();
     if (state.handle != VK_NULL_HANDLE) {
         device_table_.vkDestroySwapchainKHR(device_, state.handle, nullptr);
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+        ++renderer_test_state().observations.swapchains_destroyed;
+#endif
     }
     state.handle = VK_NULL_HANDLE;
 }
 
 auto Renderer::Impl::recreate_swapchain(const bool count_recreation) noexcept -> bool {
+    try {
+        return recreate_swapchain_transaction(count_recreation);
+    } catch (const std::bad_alloc&) {
+        set_error(RendererError::resource_failure, "CPU allocation failed during swapchain recreation");
+    } catch (const std::exception&) {
+        set_error(RendererError::internal_failure, "C++ exception during swapchain recreation");
+    } catch (...) {
+        set_error(RendererError::internal_failure, "Unknown exception during swapchain recreation");
+    }
+    fatal_ = swapchain_.handle != VK_NULL_HANDLE;
+    return false;
+}
+
+auto Renderer::Impl::recreate_swapchain_transaction(const bool count_recreation) -> bool {
     const auto platform_state = platform_.state();
     if (!detail::drawable_extent_is_usable(platform_state.framebuffer_extent.width,
                                            platform_state.framebuffer_extent.height)) {
@@ -1212,22 +1307,37 @@ auto Renderer::Impl::recreate_swapchain(const bool count_recreation) noexcept ->
         fatal_ = swapchain_.handle != VK_NULL_HANDLE;
         return false;
     }
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+    ++renderer_test_state().observations.swapchains_created;
+#endif
+    VkPipeline new_pipeline = VK_NULL_HANDLE;
+    bool owns_new_pipeline = false;
+    auto candidate_cleanup = make_scope_exit([this, &candidate, &new_pipeline, &owns_new_pipeline]() noexcept {
+        if (owns_new_pipeline && new_pipeline != VK_NULL_HANDLE) {
+            device_table_.vkDestroyPipeline(device_, new_pipeline, nullptr);
+        }
+        destroy_swapchain(candidate);
+    });
     name_object(VK_OBJECT_TYPE_SWAPCHAIN_KHR, handle_value(candidate.handle), "main-swapchain");
     std::uint32_t actual_count = 0U;
     if (device_table_.vkGetSwapchainImagesKHR(device_, candidate.handle, &actual_count, nullptr) != VK_SUCCESS ||
         actual_count == 0U) {
         set_error(RendererError::swapchain_failure, "Failed to enumerate swapchain images");
-        destroy_swapchain(candidate);
         fatal_ = true;
         return false;
     }
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+    recreation_allocation_checkpoint(detail::testing::RecreationAllocationPoint::swapchain_image_handles);
+#endif
     std::vector<VkImage> handles(actual_count);
     if (device_table_.vkGetSwapchainImagesKHR(device_, candidate.handle, &actual_count, handles.data()) != VK_SUCCESS) {
         set_error(RendererError::swapchain_failure, "Failed to read swapchain images");
-        destroy_swapchain(candidate);
         fatal_ = true;
         return false;
     }
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+    recreation_allocation_checkpoint(detail::testing::RecreationAllocationPoint::swapchain_image_storage);
+#endif
     candidate.images.resize(actual_count);
     const auto semaphore_info = vk_structure<VkSemaphoreCreateInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO);
     for (std::uint32_t index = 0U; index < actual_count; ++index) {
@@ -1250,10 +1360,12 @@ auto Renderer::Impl::recreate_swapchain(const bool count_recreation) noexcept ->
             !create_depth_image(extent, depth_format_, image.depth) ||
             device_table_.vkCreateSemaphore(device_, &semaphore_info, nullptr, &image.render_finished) != VK_SUCCESS) {
             set_error(RendererError::swapchain_failure, "Swapchain dependent resource creation failed");
-            destroy_swapchain(candidate);
             fatal_ = true;
             return false;
         }
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+        ++renderer_test_state().observations.image_resource_sets_created;
+#endif
         name_object(VK_OBJECT_TYPE_IMAGE, handle_value(image.handle), "swapchain-image");
         name_object(VK_OBJECT_TYPE_IMAGE_VIEW, handle_value(image.view), "swapchain-image-view");
         name_object(VK_OBJECT_TYPE_IMAGE, handle_value(image.depth.handle), "swapchain-depth-image");
@@ -1261,22 +1373,23 @@ auto Renderer::Impl::recreate_swapchain(const bool count_recreation) noexcept ->
         name_object(VK_OBJECT_TYPE_SEMAPHORE, handle_value(image.render_finished), "swapchain-image-render-finished");
     }
 
-    VkPipeline new_pipeline = pipeline_;
     const auto format_changed = pipeline_ == VK_NULL_HANDLE || pipeline_colour_format_ != format.format ||
                                 pipeline_depth_format_ != depth_format_;
     if (format_changed && !create_pipeline({.colour = format.format, .depth = depth_format_}, new_pipeline)) {
-        destroy_swapchain(candidate);
         fatal_ = true;
         return false;
     }
+    owns_new_pipeline = format_changed;
 
-    destroy_swapchain(swapchain_);
-    swapchain_ = std::move(candidate);
+    swap_swapchain_states(swapchain_, candidate);
     if (format_changed) {
-        if (pipeline_ != VK_NULL_HANDLE) {
-            device_table_.vkDestroyPipeline(device_, pipeline_, nullptr);
-        }
+        const auto old_pipeline = pipeline_;
         pipeline_ = new_pipeline;
+        owns_new_pipeline = false;
+        new_pipeline = VK_NULL_HANDLE;
+        if (old_pipeline != VK_NULL_HANDLE) {
+            device_table_.vkDestroyPipeline(device_, old_pipeline, nullptr);
+        }
         name_object(VK_OBJECT_TYPE_PIPELINE, handle_value(pipeline_), "m4-cube-pipeline");
         pipeline_colour_format_ = format.format;
         pipeline_depth_format_ = depth_format_;
@@ -1329,14 +1442,12 @@ auto Renderer::Impl::initialize() -> RendererError {
 }
 
 auto Renderer::Impl::update_camera(FrameContext& frame, const CameraMatrices& camera) noexcept -> bool {
-    if (!finite_matrix(camera.view) || !finite_matrix(camera.projection)) {
+    if (!detail::camera_matrices_are_finite(camera)) {
         set_error(RendererError::invalid_configuration, "Camera matrices must contain only finite values");
         return false;
     }
-    const auto view = glm::make_mat4(camera.view.elements.data());
-    const auto projection = glm::make_mat4(camera.projection.elements.data());
-    const auto view_projection = projection * view;
-    std::memcpy(frame.camera_buffer.allocation.mapped, glm::value_ptr(view_projection), sizeof(Matrix4));
+    const auto view_projection = detail::compose_camera_view_projection(camera);
+    std::memcpy(frame.camera_buffer.allocation.mapped, view_projection.elements.data(), sizeof(Matrix4));
     if (!flush_allocation(frame.camera_buffer.allocation, 0U, sizeof(Matrix4))) {
         set_error(RendererError::resource_failure, "Camera uniform flush failed");
         return false;
@@ -1468,7 +1579,13 @@ auto Renderer::Impl::render(const FrameInput& input) noexcept -> FrameResult {
     const auto width = static_cast<std::uint32_t>(platform_state.framebuffer_extent.width);
     const auto height = static_cast<std::uint32_t>(platform_state.framebuffer_extent.height);
     bool recreated = false;
-    if (swapchain_.handle == VK_NULL_HANDLE || width != swapchain_.source_width || height != swapchain_.source_height) {
+#if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
+    const auto forced_recreation = consume_forced_recreation();
+#else
+    constexpr auto forced_recreation = false;
+#endif
+    if (forced_recreation || swapchain_.handle == VK_NULL_HANDLE || width != swapchain_.source_width ||
+        height != swapchain_.source_height) {
         if (!recreate_swapchain(true)) {
             return {.disposition = FrameDisposition::fatal_error, .error = error_};
         }
@@ -1492,36 +1609,42 @@ auto Renderer::Impl::render(const FrameInput& input) noexcept -> FrameResult {
     result = device_table_.vkAcquireNextImageKHR(device_, swapchain_.handle, maximum_wait, frame.image_acquired,
                                                  VK_NULL_HANDLE, &image_index);
     const auto acquire_class = detail::classify_presentation_result(result);
-    if (acquire_class == detail::PresentationResult::out_of_date) {
+    const auto acquire_action = detail::select_presentation_action(acquire_class, surface_recovery_attempted_);
+    if (acquire_action == detail::PresentationAction::recreate) {
         if (!recreate_swapchain(true)) {
             return {.disposition = FrameDisposition::fatal_error, .error = error_};
         }
         return {.disposition = FrameDisposition::recreated_without_presentation, .swapchain_recreated = true};
     }
-    if (acquire_class == detail::PresentationResult::surface_lost) {
+    if (acquire_action == detail::PresentationAction::recover_surface) {
+        surface_recovery_attempted_ = true;
         if (!recover_surface()) {
             fatal_ = true;
             return {.disposition = FrameDisposition::fatal_error, .error = error_};
         }
         return {.disposition = FrameDisposition::recreated_without_presentation, .swapchain_recreated = true};
     }
-    if (acquire_class == detail::PresentationResult::device_lost ||
-        acquire_class == detail::PresentationResult::failure) {
-        set_error(acquire_class == detail::PresentationResult::device_lost ? RendererError::device_lost
-                                                                           : RendererError::swapchain_failure,
-                  "Swapchain image acquisition failed");
+    if (acquire_action == detail::PresentationAction::fatal_surface ||
+        acquire_action == detail::PresentationAction::fatal_device ||
+        acquire_action == detail::PresentationAction::fatal_swapchain) {
+        const auto error = acquire_action == detail::PresentationAction::fatal_surface ? RendererError::surface_failure
+                           : acquire_action == detail::PresentationAction::fatal_device
+                               ? RendererError::device_lost
+                               : RendererError::swapchain_failure;
+        set_error(error, "Swapchain image acquisition failed");
         fatal_ = true;
         return {.disposition = FrameDisposition::fatal_error, .error = error_};
     }
-    const auto acquired_suboptimal = acquire_class == detail::PresentationResult::suboptimal;
+    const auto acquired_suboptimal = acquire_action == detail::PresentationAction::proceed_and_recreate;
     if (image_index >= swapchain_.images.size()) {
         set_error(RendererError::internal_failure, "Driver returned an out-of-range swapchain image index");
         fatal_ = true;
         return {.disposition = FrameDisposition::fatal_error, .error = error_};
     }
     auto& image = swapchain_.images[image_index];
-    if (image.in_flight != VK_NULL_HANDLE && image.in_flight != frame.fence &&
-        device_table_.vkWaitForFences(device_, 1U, &image.in_flight, VK_TRUE, maximum_wait) != VK_SUCCESS) {
+    const auto image_fence = detail::image_fence_to_wait(image.in_flight, frame.fence);
+    if (image_fence != VK_NULL_HANDLE &&
+        device_table_.vkWaitForFences(device_, 1U, &image_fence, VK_TRUE, maximum_wait) != VK_SUCCESS) {
         set_error(RendererError::internal_failure, "Acquired image fence wait failed");
         fatal_ = true;
         return {.disposition = FrameDisposition::fatal_error, .error = error_};
@@ -1569,35 +1692,41 @@ auto Renderer::Impl::render(const FrameInput& input) noexcept -> FrameResult {
     present_info.pImageIndices = &image_index;
     result = device_table_.vkQueuePresentKHR(present_queue_, &present_info);
     const auto present_class = detail::classify_presentation_result(result);
-    if (present_class == detail::PresentationResult::success ||
-        present_class == detail::PresentationResult::suboptimal) {
+    const auto present_action = detail::select_presentation_action(present_class, surface_recovery_attempted_);
+    if (present_action == detail::PresentationAction::proceed ||
+        present_action == detail::PresentationAction::proceed_and_recreate) {
         if (statistics_.presented_frames != std::numeric_limits<std::uint64_t>::max()) {
             ++statistics_.presented_frames;
         }
+        surface_recovery_attempted_ = false;
     }
-    if (present_class == detail::PresentationResult::surface_lost) {
+    if (present_action == detail::PresentationAction::recover_surface) {
+        surface_recovery_attempted_ = true;
         if (!recover_surface()) {
             fatal_ = true;
             return {.disposition = FrameDisposition::fatal_error, .error = error_};
         }
         return {.disposition = FrameDisposition::recreated_without_presentation, .swapchain_recreated = true};
     }
-    if (present_class == detail::PresentationResult::device_lost ||
-        present_class == detail::PresentationResult::failure) {
-        set_error(present_class == detail::PresentationResult::device_lost ? RendererError::device_lost
-                                                                           : RendererError::swapchain_failure,
-                  "Swapchain presentation failed");
+    if (present_action == detail::PresentationAction::fatal_surface ||
+        present_action == detail::PresentationAction::fatal_device ||
+        present_action == detail::PresentationAction::fatal_swapchain) {
+        const auto error = present_action == detail::PresentationAction::fatal_surface ? RendererError::surface_failure
+                           : present_action == detail::PresentationAction::fatal_device
+                               ? RendererError::device_lost
+                               : RendererError::swapchain_failure;
+        set_error(error, "Swapchain presentation failed");
         fatal_ = true;
         return {.disposition = FrameDisposition::fatal_error, .error = error_};
     }
-    if (acquired_suboptimal || present_class == detail::PresentationResult::suboptimal ||
-        present_class == detail::PresentationResult::out_of_date) {
+    if (acquired_suboptimal || present_action == detail::PresentationAction::proceed_and_recreate ||
+        present_action == detail::PresentationAction::recreate) {
         if (!recreate_swapchain(true)) {
             return {.disposition = FrameDisposition::fatal_error, .error = error_};
         }
         recreated = true;
     }
-    return {.disposition = present_class == detail::PresentationResult::out_of_date
+    return {.disposition = present_action == detail::PresentationAction::recreate
                                ? FrameDisposition::recreated_without_presentation
                                : FrameDisposition::presented,
             .swapchain_recreated = recreated};

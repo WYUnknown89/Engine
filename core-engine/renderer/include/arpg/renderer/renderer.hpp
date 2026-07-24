@@ -102,8 +102,6 @@ struct RendererCreateResult;
 
 class Renderer final {
   public:
-    class Impl;
-
     ~Renderer();
 
     Renderer(const Renderer&) = delete;
@@ -118,6 +116,8 @@ class Renderer final {
     void shutdown() noexcept;
 
   private:
+    class Impl;
+
     explicit Renderer(std::unique_ptr<Impl> implementation) noexcept;
     std::unique_ptr<Impl> implementation_;
 

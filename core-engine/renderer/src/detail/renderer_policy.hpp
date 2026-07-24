@@ -1,5 +1,7 @@
 #pragma once
 
+#include "arpg/renderer/renderer.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +21,20 @@ struct DeviceRank {
     std::string_view name{};
 };
 
+struct DeviceCapabilities {
+    std::uint32_t api_version{0U};
+    bool dynamic_rendering{false};
+    bool synchronization2{false};
+    bool swapchain_extension{false};
+    bool graphics_and_present_queues{false};
+    bool surface_formats{false};
+    bool present_modes{false};
+    bool depth_attachment{false};
+    bool host_visible_memory{false};
+    bool device_local_memory{false};
+};
+
+[[nodiscard]] auto device_is_suitable(const DeviceCapabilities& capabilities) noexcept -> bool;
 [[nodiscard]] auto select_physical_device_index(std::span<const DeviceRank> devices) noexcept -> std::size_t;
 
 struct QueueFamilyInfo {
@@ -62,6 +78,9 @@ struct FlushRange {
 [[nodiscard]] auto aligned_flush_range(VkDeviceSize offset, VkDeviceSize size, VkDeviceSize allocation_size,
                                        VkDeviceSize atom_size) noexcept -> FlushRange;
 
+[[nodiscard]] auto camera_matrices_are_finite(const CameraMatrices& camera) noexcept -> bool;
+[[nodiscard]] auto compose_camera_view_projection(const CameraMatrices& camera) noexcept -> Matrix4;
+
 enum class PresentationResult : std::uint8_t {
     success,
     suboptimal,
@@ -71,6 +90,19 @@ enum class PresentationResult : std::uint8_t {
     failure,
 };
 
+enum class PresentationAction : std::uint8_t {
+    proceed,
+    proceed_and_recreate,
+    recreate,
+    recover_surface,
+    fatal_surface,
+    fatal_device,
+    fatal_swapchain,
+};
+
 [[nodiscard]] auto classify_presentation_result(VkResult result) noexcept -> PresentationResult;
+[[nodiscard]] auto select_presentation_action(PresentationResult result,
+                                              bool surface_recovery_already_attempted) noexcept -> PresentationAction;
+[[nodiscard]] auto image_fence_to_wait(VkFence current_image_fence, VkFence submitting_frame_fence) noexcept -> VkFence;
 
 } // namespace arpg::renderer::detail

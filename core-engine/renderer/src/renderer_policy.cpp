@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <limits>
 #include <tuple>
 
@@ -45,6 +46,13 @@ namespace {
 }
 
 } // namespace
+
+auto device_is_suitable(const DeviceCapabilities& capabilities) noexcept -> bool {
+    return capabilities.api_version >= VK_API_VERSION_1_3 && capabilities.dynamic_rendering &&
+           capabilities.synchronization2 && capabilities.swapchain_extension &&
+           capabilities.graphics_and_present_queues && capabilities.surface_formats && capabilities.present_modes &&
+           capabilities.depth_attachment && capabilities.host_visible_memory && capabilities.device_local_memory;
+}
 
 auto select_physical_device_index(const std::span<const DeviceRank> devices) noexcept -> std::size_t {
     if (devices.empty()) {
@@ -195,6 +203,28 @@ auto aligned_flush_range(const VkDeviceSize offset, const VkDeviceSize size, con
     return {.offset = aligned_offset, .size = aligned_end - aligned_offset, .valid = true};
 }
 
+auto camera_matrices_are_finite(const CameraMatrices& camera) noexcept -> bool {
+    const auto finite = [](const Matrix4& matrix) {
+        return std::all_of(matrix.elements.begin(), matrix.elements.end(),
+                           [](const float value) { return std::isfinite(value); });
+    };
+    return finite(camera.view) && finite(camera.projection);
+}
+
+auto compose_camera_view_projection(const CameraMatrices& camera) noexcept -> Matrix4 {
+    Matrix4 result{};
+    for (std::size_t column = 0U; column < 4U; ++column) {
+        for (std::size_t row = 0U; row < 4U; ++row) {
+            auto value = 0.0F;
+            for (std::size_t element = 0U; element < 4U; ++element) {
+                value += camera.projection.elements[element * 4U + row] * camera.view.elements[column * 4U + element];
+            }
+            result.elements[column * 4U + row] = value;
+        }
+    }
+    return result;
+}
+
 auto classify_presentation_result(const VkResult result) noexcept -> PresentationResult {
     switch (result) {
     case VK_SUCCESS:
@@ -210,6 +240,31 @@ auto classify_presentation_result(const VkResult result) noexcept -> Presentatio
     default:
         return PresentationResult::failure;
     }
+}
+
+auto select_presentation_action(const PresentationResult result,
+                                const bool surface_recovery_already_attempted) noexcept -> PresentationAction {
+    switch (result) {
+    case PresentationResult::success:
+        return PresentationAction::proceed;
+    case PresentationResult::suboptimal:
+        return PresentationAction::proceed_and_recreate;
+    case PresentationResult::out_of_date:
+        return PresentationAction::recreate;
+    case PresentationResult::surface_lost:
+        return surface_recovery_already_attempted ? PresentationAction::fatal_surface
+                                                  : PresentationAction::recover_surface;
+    case PresentationResult::device_lost:
+        return PresentationAction::fatal_device;
+    case PresentationResult::failure:
+        return PresentationAction::fatal_swapchain;
+    }
+    return PresentationAction::fatal_swapchain;
+}
+
+auto image_fence_to_wait(const VkFence current_image_fence, const VkFence submitting_frame_fence) noexcept -> VkFence {
+    return current_image_fence != VK_NULL_HANDLE && current_image_fence != submitting_frame_fence ? current_image_fence
+                                                                                                  : VK_NULL_HANDLE;
 }
 
 } // namespace arpg::renderer::detail
