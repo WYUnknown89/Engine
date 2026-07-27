@@ -1,5 +1,32 @@
 # Changelog
 
+## M4 – Vulkan Renderer Foundation Closure Ready
+
+### Closure evidence
+
+-   Added the platform-owned Vulkan presentation capability, Vulkan 1.3 dynamic
+    renderer, synchronization2, deterministic device/swapchain/memory policy,
+    offline shaders, indexed cube, depth, camera data, and concrete GPU
+    allocation.
+-   Added transactional, exception-safe swapchain recreation, controlled
+    surface recovery, and prepared steady-state zero-allocation proof for
+    project C++, renderer PMR, and GPU allocations.
+-   Added deterministic pure-policy and failure-contract coverage, forced
+    Lavapipe and physical Linux RADV integration, Release benchmark evidence,
+    and explicit desktop/headless dependency separation.
+-   Local GCC/Clang/Release/headless validation, all six GitHub Actions jobs in
+    run 30100662283, Linux resize/minimise automation, Windows MSVC automated
+    build/test coverage, and independent final implementation/architecture
+    review passed.
+-   **Deferred platform validation:** native Windows Vulkan
+    presentation/runtime validation was not performed because no suitable
+    Windows runtime environment is available. It is accepted as non-blocking,
+    remains required when a suitable environment becomes available, and
+    Windows MSVC CI coverage passed.
+-   M4 remains at the closure gate on `m4-vulkan-renderer`; closure-commit
+    branch CI, manual merge, and final `main` CI are still required before it
+    is complete on `main`. M5 is not started.
+
 ## M3 – ECS Foundation Complete
 
 ### Completed
@@ -18,7 +45,7 @@
 -   M3 was merged to `main` by merge commit
     `678c24692cb23a6ad890adca3724750d1696e3fc`; final `main` CI passed and M3 is
     complete.
--   M4 implementation has not begun and is not authorized.
+-   At M3 closure, M4 implementation had not begun and was not authorized.
 
 ## M2 – Memory, Logging and Diagnostics Foundation Complete
 

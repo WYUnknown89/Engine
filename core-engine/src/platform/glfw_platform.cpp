@@ -1,5 +1,6 @@
 #include "arpg/platform/desktop_platform.hpp"
 #include "arpg/platform/detail/glfw_error_latch.hpp"
+#include "arpg/platform/vulkan_surface_capability.hpp"
 
 #include <GLFW/glfw3.h>
 #include <array>
@@ -52,7 +53,7 @@ class ScopedGlfwErrorTarget {
 
 void glfw_error_callback(int error_code, const char* description) noexcept;
 
-class GlfwPlatform final : public IPlatform {
+class GlfwPlatform final : public IDesktopPlatform, public IVulkanSurfaceCapability {
   public:
     GlfwPlatform() = default;
     ~GlfwPlatform() override {
@@ -125,6 +126,26 @@ class GlfwPlatform final : public IPlatform {
     [[nodiscard]] auto failed() const noexcept -> bool override { return error_latch_.failed(); }
 
     [[nodiscard]] auto error_message() const noexcept -> std::string_view override { return error_latch_.message(); }
+
+    [[nodiscard]] auto vulkan_surface_capability() noexcept -> IVulkanSurfaceCapability& override { return *this; }
+
+    [[nodiscard]] auto required_instance_extensions() const noexcept -> std::span<const char* const> override {
+        std::uint32_t count = 0U;
+        const auto* const extensions = glfwGetRequiredInstanceExtensions(&count);
+        if (extensions == nullptr) {
+            return {};
+        }
+        return {extensions, count};
+    }
+
+    [[nodiscard]] auto create_surface(const VkInstance instance,
+                                      VkSurfaceKHR* const surface) noexcept -> VkResult override {
+        if (surface == nullptr || window_ == nullptr) {
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        ScopedGlfwErrorTarget error_target{*this};
+        return glfwCreateWindowSurface(instance, window_, nullptr, surface);
+    }
 
   private:
     [[nodiscard]] static auto from(GLFWwindow* const window) noexcept -> GlfwPlatform* {

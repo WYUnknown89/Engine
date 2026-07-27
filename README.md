@@ -4,16 +4,20 @@ A bespoke C++20 and Vulkan 1.3 engine for a 3D isometric action RPG. The engine
 is intentionally genre-specific and is not a general-purpose game engine.
 
 **M0 through M3 are complete. M3: ECS Foundation is merged and validated on
-`main`. M4: Vulkan Renderer has not started and is not authorized for
-implementation.** The repository now also has generational entities, sparse-set
-component storage, deterministic queries, ordered deferred structural changes,
-and prepared hot-path allocation validation.
+`main`. M4: Vulkan Renderer is independently approved and at the closure gate
+on `m4-vulkan-renderer`; it is not yet complete on `main`.** The M4 branch
+establishes a platform-owned Vulkan surface capability and a real Vulkan 1.3
+renderer that presents validated indexed 3D geometry with depth and camera data
+on the Linux validation paths while preserving headless builds. M5 is not
+started.
 
 Validation evidence is recorded in
 [`docs/M1_Validation.md`](docs/M1_Validation.md) and
 [`docs/M0_Validation.md`](docs/M0_Validation.md). Final M2 validation evidence
 is recorded in [`docs/M2_Validation.md`](docs/M2_Validation.md), and final M3
 evidence is recorded in [`docs/M3_Validation.md`](docs/M3_Validation.md).
+M4 closure evidence is recorded in
+[`docs/M4_Validation.md`](docs/M4_Validation.md).
 
 The canonical requirements are in
 [`docs/Master_Implementation_Specification.md`](docs/Master_Implementation_Specification.md).

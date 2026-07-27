@@ -14,10 +14,33 @@ function(arpg_assert_target_does_not_link TARGET_NAME)
 endfunction()
 
 function(arpg_validate_target_graph)
-    arpg_assert_target_does_not_link(arpg_core_engine arpg_gameplay arpg_tools arpg_apps arpg_platform_glfw)
-    arpg_assert_target_does_not_link(arpg_gameplay arpg_tools arpg_apps arpg_platform_glfw glfw)
+    arpg_assert_target_does_not_link(
+        arpg_core_engine
+        arpg_gameplay
+        arpg_tools
+        arpg_apps
+        arpg_platform_glfw
+        arpg_renderer_vulkan
+        arpg_desktop_platform_contract
+    )
+    arpg_assert_target_does_not_link(
+        arpg_gameplay
+        arpg_tools
+        arpg_apps
+        arpg_platform_glfw
+        arpg_renderer_vulkan
+        arpg_desktop_platform_contract
+        glfw
+        volk
+    )
 
     if(TARGET arpg_tools)
         arpg_assert_target_does_not_link(arpg_tools arpg_gameplay arpg_apps)
+    endif()
+    if(TARGET arpg_platform_glfw)
+        arpg_assert_target_does_not_link(arpg_platform_glfw arpg_renderer_vulkan arpg_gameplay arpg_apps)
+    endif()
+    if(TARGET arpg_renderer_vulkan)
+        arpg_assert_target_does_not_link(arpg_renderer_vulkan arpg_platform_glfw arpg_gameplay arpg_apps)
     endif()
 endfunction()

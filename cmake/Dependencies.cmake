@@ -83,7 +83,7 @@ function(arpg_configure_dependencies)
         FetchContent_MakeAvailable(glfw)
     endif()
 
-    if(ARPG_BUILD_DEPENDENCY_SMOKE)
+    if(ARPG_BUILD_DESKTOP_CLIENT OR ARPG_BUILD_DEPENDENCY_SMOKE)
         FetchContent_MakeAvailable(vulkan_headers glm volk)
     endif()
 

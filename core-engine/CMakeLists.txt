@@ -54,6 +54,9 @@ set(ARPG_PLATFORM_GLFW_HEADERS
 )
 
 if(ARPG_BUILD_DESKTOP_CLIENT)
+    add_subdirectory(platform-desktop)
+    add_subdirectory(renderer)
+
     add_library(arpg_platform_glfw STATIC ${ARPG_PLATFORM_GLFW_SOURCES} ${ARPG_PLATFORM_GLFW_HEADERS})
     add_library(arpg::platform_glfw ALIAS arpg_platform_glfw)
     target_include_directories(
@@ -62,7 +65,11 @@ if(ARPG_BUILD_DESKTOP_CLIENT)
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     )
     target_compile_definitions(arpg_platform_glfw PRIVATE GLFW_INCLUDE_NONE)
-    target_link_libraries(arpg_platform_glfw PUBLIC arpg::core_engine PRIVATE glfw arpg::project_options)
+    target_link_libraries(
+        arpg_platform_glfw
+        PUBLIC arpg::core_engine arpg::desktop_platform_contract
+        PRIVATE glfw arpg::project_options
+    )
     arpg_enable_project_warnings(arpg_platform_glfw)
     arpg_register_format_sources(${ARPG_PLATFORM_GLFW_SOURCES} ${ARPG_PLATFORM_GLFW_HEADERS})
 endif()

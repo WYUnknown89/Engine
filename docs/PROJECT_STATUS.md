@@ -6,15 +6,19 @@
 
 ## Status
 
-**Not started / planning gate**
+**Closure gate**
 
 M0 through M3 are complete. M3 implementation, validation, independent review,
 closure-branch CI, manual merge, and final `main` CI have passed. `main` is the
-current known-good M3-complete baseline. M4 implementation is not authorized.
+current known-good M3-complete baseline. M4 implementation, local validation,
+branch CI, Windows MSVC automated coverage, and independent committed-code and
+architecture review have passed on `m4-vulkan-renderer`. M4 remains the current
+milestone until closure-commit branch CI, manual merge to `main`, and final
+`main` CI pass.
 
 ## Current Branch
 
-`main`
+`m4-vulkan-renderer`
 
 ## Repository
 
@@ -25,6 +29,10 @@ current known-good M3-complete baseline. M4 implementation is not authorized.
 - `678c24692cb23a6ad890adca3724750d1696e3fc` – Merge branch `m3-ecs`; the
   M3-complete `main` baseline passed final
   [Engine validation run 30014888615](https://github.com/WYUnknown89/Engine/actions/runs/30014888615).
+- `3a371bfcf7a4232e7428ce408ce25a817a8c7a8a` – independently approved M4
+  implementation; the full local matrix and all six jobs in
+  [Engine validation run 30100662283](https://github.com/WYUnknown89/Engine/actions/runs/30100662283)
+  passed.
 
 ## Validation Status
 
@@ -72,6 +80,25 @@ current known-good M3-complete baseline. M4 implementation is not authorized.
   verified; full timing evidence is recorded in `docs/M3_Validation.md`
 - Linux GLFW/Xvfb bounded smoke: passed, five ticks and zero discarded backlog
 
+### M4 local validation
+
+- GCC Debug: passed, 93/93 CTest cases
+- Clang Debug: passed, 93/93 CTest cases
+- GCC Release: passed, 92/92 CTest cases under `-Werror`
+- GCC Headless Debug: passed, 69/69 CTest cases; renderer/Vulkan dependencies
+  remained absent
+- M4 policy suite: passed, 20 test cases and 128 assertions
+- `format-check`, `tidy` across 42 registered source files, and
+  `git diff --check`: passed
+- Dedicated prepared-frame allocation executable: passed with zero observed
+  process/project C++ allocations, renderer PMR allocations, and GPU
+  allocations
+- Release benchmark: verified 1,080/1,080 measured presentations, zero
+  validation errors, and zero measured renderer CPU/GPU allocations; timing is
+  evidence only
+- Forced Lavapipe integration/client smoke and physical Linux RADV integration:
+  passed with 120/120 presentations and zero validation errors
+
 ### GitHub Actions
 
 - Ubuntu GCC Debug: passed
@@ -96,6 +123,20 @@ current known-good M3-complete baseline. M4 implementation is not authorized.
 - Final `main`
   [Engine validation run 30014888615](https://github.com/WYUnknown89/Engine/actions/runs/30014888615):
   passed all six jobs
+
+### M4 final implementation validation
+
+- [Engine validation run 30100662283](https://github.com/WYUnknown89/Engine/actions/runs/30100662283):
+  passed Ubuntu GCC Debug, Linux GLFW Client Smoke with forced-Lavapipe
+  validation and resize/minimise automation, Ubuntu Clang Debug, Ubuntu GCC
+  Release, Ubuntu GCC Headless Debug, and Windows MSVC Debug
+- Independent final committed-code/architecture re-review: passed for commit
+  `3a371bfcf7a4232e7428ce408ce25a817a8c7a8a`
+- **Deferred platform validation:** native Windows Vulkan presentation/runtime
+  validation was **NOT PERFORMED** because no suitable Windows runtime
+  environment is available. It is accepted as non-blocking, must be performed
+  when a suitable environment becomes available, and Windows MSVC compilation
+  and automated tests passed
 
 ### M2 final validation
 
@@ -125,25 +166,38 @@ have passed.
 None. M3 implementation, local validation, branch CI, Windows validation,
 independent review, closure-branch CI, manual merge, and final `main` CI passed.
 
+## M4 Closure Gates
+
+No implementation or review blockers remain. M4 is closure-ready on
+`m4-vulkan-renderer` but is not yet complete on `main`. The remaining gates are
+closure-commit branch CI, independent closure confirmation, manual merge to
+`main`, and final `main` CI. Native Windows Vulkan runtime validation is an
+accepted non-blocking deferred platform-validation item and must be performed
+when a suitable environment becomes available.
+
 ## Last Issue Identified
 
-Independent M3 review identified transactional entity creation, const-query
-iteration protection, and contract-test coverage gaps. Commits through
-`31cc4d54480af261685766c3ecd4385f3d5c2ef5` corrected them, and the independent
-final review passed with no remaining implementation findings.
+Independent M4 review identified runtime recreation exception safety,
+incomplete policy coverage, and incomplete global C++ allocation
+instrumentation. Commit `3a371bfcf7a4232e7428ce408ce25a817a8c7a8a`
+corrected them, and independent re-review passed with no remaining
+implementation findings.
 
 ## Exact Next Action
 
-Prepare the M4 plan, obtain independent architecture review, and secure explicit
-approval before creating an M4 branch or beginning implementation.
+Commit and manually push the M4 closure documentation on
+`m4-vulkan-renderer`, pass final branch CI, and obtain independent closure
+confirmation. Only then may manual merge to `main` be authorized; final
+`main` CI must pass afterward.
 
 ## Next Milestone
 
 **M4 – Vulkan Renderer**
 
-**Not started / planning gate.** M4 implementation must not begin until its
-planning and independent architecture-review gates pass and the plan is
-explicitly approved.
+**Closure gate.** M4 remains current until manual merge and final `main` CI.
+M5 is **NOT STARTED** and requires planning, independent architecture review,
+and explicit implementation authorization before a branch or implementation
+begins.
 
 ## Agent Handover Instructions
 
