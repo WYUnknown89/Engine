@@ -1,20 +1,31 @@
 # Changelog
 
-## M4 – Vulkan Renderer Foundation In Progress
+## M4 – Vulkan Renderer Foundation Closure Ready
 
-### Added
+### Closure evidence
 
--   Accepted ADR-0012 and began the platform-owned Vulkan surface capability,
-    Vulkan 1.3 renderer, offline shader, indexed cube, depth, camera, policy
-    test, integration, and benchmark implementation.
--   Added explicit desktop/headless target separation and Linux lavapipe
-    integration/resize CI coverage.
-
-### Status
-
--   The local implementation matrix passed. Branch CI and independent
-    committed-code review remain open; M4 is not complete, has not been merged,
-    and M5 has not begun.
+-   Added the platform-owned Vulkan presentation capability, Vulkan 1.3 dynamic
+    renderer, synchronization2, deterministic device/swapchain/memory policy,
+    offline shaders, indexed cube, depth, camera data, and concrete GPU
+    allocation.
+-   Added transactional, exception-safe swapchain recreation, controlled
+    surface recovery, and prepared steady-state zero-allocation proof for
+    project C++, renderer PMR, and GPU allocations.
+-   Added deterministic pure-policy and failure-contract coverage, forced
+    Lavapipe and physical Linux RADV integration, Release benchmark evidence,
+    and explicit desktop/headless dependency separation.
+-   Local GCC/Clang/Release/headless validation, all six GitHub Actions jobs in
+    run 30100662283, Linux resize/minimise automation, Windows MSVC automated
+    build/test coverage, and independent final implementation/architecture
+    review passed.
+-   **Deferred platform validation:** native Windows Vulkan
+    presentation/runtime validation was not performed because no suitable
+    Windows runtime environment is available. It is accepted as non-blocking,
+    remains required when a suitable environment becomes available, and
+    Windows MSVC CI coverage passed.
+-   M4 remains at the closure gate on `m4-vulkan-renderer`; closure-commit
+    branch CI, manual merge, and final `main` CI are still required before it
+    is complete on `main`. M5 is not started.
 
 ## M3 – ECS Foundation Complete
 

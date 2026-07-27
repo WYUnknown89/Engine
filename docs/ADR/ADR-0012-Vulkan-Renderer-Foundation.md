@@ -101,9 +101,12 @@ milestones.
   the exact presentation count, zero validation-error delta, and zero
   renderer-owned CPU/GPU allocation delta. Timing is evidence only and has no
   universal threshold.
-- Windows builds retain pure-policy and compilation coverage. Native Windows
-  Vulkan presentation depends on an available ICD and remains a CI/manual
-  closure gate.
+- Windows builds retain pure-policy, compilation, and automated test coverage.
+  Native Windows Vulkan runtime/presentation validation depends on access to a
+  suitable Windows Vulkan environment. When that environment is unavailable at
+  milestone closure, independent review may accept it as deferred platform
+  validation rather than blocking closure; it remains tracked for validation
+  when a suitable environment becomes available.
 
 ## Deferred canonical renderer requirements
 

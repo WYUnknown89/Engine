@@ -2,10 +2,11 @@
 
 ## Status
 
-**Implementation in progress on `m4-vulkan-renderer`.**
+**Closure gate on `m4-vulkan-renderer`.**
 
-This document records implementation evidence only. M4 is not complete and has
-not been merged to `main`.
+Implementation, local validation, branch CI, Windows MSVC automated coverage,
+and independent committed-code/architecture review have passed. M4 is not
+complete and has not been merged to `main`.
 
 ## Implemented contracts
 
@@ -33,7 +34,7 @@ not been merged to `main`.
   counters.
 - Headless exclusion of the desktop capability and all renderer dependencies.
 
-## Local validation
+## Pure policy, unit, and local validation
 
 Validated on Zorin OS/Linux on 2026-07-24.
 
@@ -140,10 +141,10 @@ resource sets are balanced with no double destruction.
 The local host does not provide `xdotool`/a test window manager, so automated
 resize/minimise/restore was not runnable locally. The Linux CI smoke installs
 `xdotool` and Openbox and performs repeated resizes, a minimise/event-wait
-interval, restore, and continued presentation under forced lavapipe. That gate
-remains pending until the branch is pushed. An attempted local Xwayland screen
-capture returned `X_GetImage BadMatch`; physical presentation and validation
-passed, but no automated image capture is claimed.
+interval, restore, and continued presentation under forced lavapipe. That
+automation passed in branch CI. An attempted local Xwayland screen capture
+returned `X_GetImage BadMatch`; physical presentation and validation passed,
+but no automated image capture is claimed.
 
 ## Dedicated prepared-frame allocation proof
 
@@ -192,16 +193,46 @@ and applies no timing threshold. Correctness requires 1,080/1,080 measured
 presentations, no validation-error increase, and zero measured renderer-owned
 CPU/GPU allocations; all passed.
 
+## GitHub branch CI and independent review
+
+[Engine validation run 30100662283](https://github.com/WYUnknown89/Engine/actions/runs/30100662283)
+passed all six jobs for reviewed commit
+`3a371bfcf7a4232e7428ce408ce25a817a8c7a8a`:
+
+- Ubuntu GCC Debug;
+- Linux GLFW Client Smoke, including forced-Lavapipe Vulkan validation and
+  repeated resize/minimise/restore automation;
+- Ubuntu Clang Debug;
+- Ubuntu GCC Release;
+- Ubuntu GCC Headless Debug;
+- Windows MSVC Debug configure, build, tests, and automated client coverage.
+
+Independent committed-code/architecture re-review passed the final M4
+implementation at that commit and closed all implementation findings.
+
+## Deferred platform validation
+
+**DEFERRED PLATFORM VALIDATION:** Native Windows Vulkan presentation/runtime:
+**NOT PERFORMED.** No suitable Windows runtime environment is currently
+available. Windows MSVC CI compilation and automated tests passed. This is an
+accepted non-blocking deferred platform-validation item, not a failed
+implementation gate, and must be performed when a suitable environment becomes
+available.
+
 ## Repository checks
 
-`git diff --check` passed before the corrective commit. The working tree is
-required to be clean after that commit is created.
+The complete closure diff was inspected and `git diff --check` passed. The
+closure change is documentation-only: README/governance/validation documents
+plus the single authorized Windows-validation wording correction in ADR-0012.
+The working tree is required to be clean after the closure commit is created.
 
-## Pending gates
+## Remaining closure gates
 
-- corrected branch CI, including Windows MSVC;
-- CI resize/minimise/restore automation;
-- native Windows Vulkan presentation remains conditional on an available ICD
-  and is otherwise a manual closure gate;
-- independent committed-code/architecture re-review;
-- later closure commit, manual merge to `main`, and final `main` CI.
+- push the documentation-only closure commit and pass final
+  `m4-vulkan-renderer` branch CI;
+- obtain independent confirmation of the closure commit;
+- manually merge to `main`;
+- pass final `main` CI before M4 becomes the known-good main baseline.
+
+M5 remains not started and requires planning, independent architecture review,
+and explicit implementation authorization.
