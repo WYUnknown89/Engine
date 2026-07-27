@@ -6,7 +6,7 @@
   M1 Platform & Game Loop      ✅ Complete
   M2 Memory & Diagnostics      ✅ Complete
   M3 ECS                       ✅ Complete
-  M4 Vulkan Renderer           🔄 Closure gate
+  M4 Vulkan Renderer           ✅ Complete
   M5 Asset Pipeline            ⬜ Not started
   M6 World Foundation          ⬜
   M7 Camera & Input            ⬜

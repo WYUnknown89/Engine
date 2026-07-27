@@ -2,23 +2,22 @@
 
 ## Current Milestone
 
-**M4 – Vulkan Renderer**
+**M5 – Asset Pipeline**
 
 ## Status
 
-**Closure gate**
+**Not started / planning gate**
 
-M0 through M3 are complete. M3 implementation, validation, independent review,
-closure-branch CI, manual merge, and final `main` CI have passed. `main` is the
-current known-good M3-complete baseline. M4 implementation, local validation,
-branch CI, Windows MSVC automated coverage, and independent committed-code and
-architecture review have passed on `m4-vulkan-renderer`. M4 remains the current
-milestone until closure-commit branch CI, manual merge to `main`, and final
-`main` CI pass.
+M0 through M4 are complete. M4 implementation, validation, independent review,
+closure-branch CI, manual merge, and final `main` CI passed. M4 was merged by
+commit `13b29a6d6d1f4d45249520d44432b01e4c33246f`, and `main` is the current
+known-good M4-complete baseline. M5 has not started; implementation requires an
+approved decision-complete plan, independent architecture review, and explicit
+implementation authorization.
 
 ## Current Branch
 
-`m4-vulkan-renderer`
+`main`
 
 ## Repository
 
@@ -26,13 +25,14 @@ milestone until closure-commit branch CI, manual merge to `main`, and final
 
 ## Latest Validated Commit
 
-- `678c24692cb23a6ad890adca3724750d1696e3fc` – Merge branch `m3-ecs`; the
-  M3-complete `main` baseline passed final
-  [Engine validation run 30014888615](https://github.com/WYUnknown89/Engine/actions/runs/30014888615).
+- `13b29a6d6d1f4d45249520d44432b01e4c33246f` – Merge branch
+  `m4-vulkan-renderer`; the M4-complete `main` baseline passed final
+  [Engine validation run 30252354381](https://github.com/WYUnknown89/Engine/actions/runs/30252354381).
+- `c13cffa992c49ccec39f301dd6afb69ff3c15104` – M4 closure documentation;
+  [closure-branch validation run 30247445023](https://github.com/WYUnknown89/Engine/actions/runs/30247445023)
+  passed all six jobs.
 - `3a371bfcf7a4232e7428ce408ce25a817a8c7a8a` – independently approved M4
-  implementation; the full local matrix and all six jobs in
-  [Engine validation run 30100662283](https://github.com/WYUnknown89/Engine/actions/runs/30100662283)
-  passed.
+  implementation.
 
 ## Validation Status
 
@@ -132,6 +132,15 @@ milestone until closure-commit branch CI, manual merge to `main`, and final
   Release, Ubuntu GCC Headless Debug, and Windows MSVC Debug
 - Independent final committed-code/architecture re-review: passed for commit
   `3a371bfcf7a4232e7428ce408ce25a817a8c7a8a`
+- Closure-branch
+  [Engine validation run 30247445023](https://github.com/WYUnknown89/Engine/actions/runs/30247445023):
+  passed all six jobs for commit
+  `c13cffa992c49ccec39f301dd6afb69ff3c15104`
+- M4 was manually merged to `main` by merge commit
+  `13b29a6d6d1f4d45249520d44432b01e4c33246f`
+- Final `main`
+  [Engine validation run 30252354381](https://github.com/WYUnknown89/Engine/actions/runs/30252354381):
+  passed all six jobs
 - **Deferred platform validation:** native Windows Vulkan presentation/runtime
   validation was **NOT PERFORMED** because no suitable Windows runtime
   environment is available. It is accepted as non-blocking, must be performed
@@ -166,14 +175,13 @@ have passed.
 None. M3 implementation, local validation, branch CI, Windows validation,
 independent review, closure-branch CI, manual merge, and final `main` CI passed.
 
-## M4 Closure Gates
+## M4 Blockers
 
-No implementation or review blockers remain. M4 is closure-ready on
-`m4-vulkan-renderer` but is not yet complete on `main`. The remaining gates are
-closure-commit branch CI, independent closure confirmation, manual merge to
-`main`, and final `main` CI. Native Windows Vulkan runtime validation is an
-accepted non-blocking deferred platform-validation item and must be performed
-when a suitable environment becomes available.
+None. M4 implementation, validation, independent review, closure-branch CI,
+manual merge, and final `main` CI passed. Native Windows Vulkan runtime
+validation remains an accepted deferred platform-validation item, not an M4
+closure blocker, and must be performed when a suitable environment becomes
+available.
 
 ## Last Issue Identified
 
@@ -185,19 +193,17 @@ implementation findings.
 
 ## Exact Next Action
 
-Commit and manually push the M4 closure documentation on
-`m4-vulkan-renderer`, pass final branch CI, and obtain independent closure
-confirmation. Only then may manual merge to `main` be authorized; final
-`main` CI must pass afterward.
+Prepare a decision-complete M5 architecture plan, obtain independent
+architecture review, and receive explicit implementation authorization before
+creating an M5 branch or beginning implementation.
 
 ## Next Milestone
 
-**M4 – Vulkan Renderer**
+**M5 – Asset Pipeline**
 
-**Closure gate.** M4 remains current until manual merge and final `main` CI.
-M5 is **NOT STARTED** and requires planning, independent architecture review,
-and explicit implementation authorization before a branch or implementation
-begins.
+**NOT STARTED / planning gate.** M5 requires planning, independent architecture
+review, an approved decision-complete plan, and explicit implementation
+authorization before a branch or implementation begins.
 
 ## Agent Handover Instructions
 

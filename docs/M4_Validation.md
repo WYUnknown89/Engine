@@ -2,11 +2,11 @@
 
 ## Status
 
-**Closure gate on `m4-vulkan-renderer`.**
+**Complete on `main`.**
 
 Implementation, local validation, branch CI, Windows MSVC automated coverage,
-and independent committed-code/architecture review have passed. M4 is not
-complete and has not been merged to `main`.
+independent committed-code/architecture review, closure-branch CI, manual merge
+to `main`, and final `main` CI passed.
 
 ## Implemented contracts
 
@@ -193,7 +193,7 @@ and applies no timing threshold. Correctness requires 1,080/1,080 measured
 presentations, no validation-error increase, and zero measured renderer-owned
 CPU/GPU allocations; all passed.
 
-## GitHub branch CI and independent review
+## GitHub CI, independent review, and merge
 
 [Engine validation run 30100662283](https://github.com/WYUnknown89/Engine/actions/runs/30100662283)
 passed all six jobs for reviewed commit
@@ -210,6 +210,15 @@ passed all six jobs for reviewed commit
 Independent committed-code/architecture re-review passed the final M4
 implementation at that commit and closed all implementation findings.
 
+[Closure-branch validation run 30247445023](https://github.com/WYUnknown89/Engine/actions/runs/30247445023)
+passed all six jobs for closure commit
+`c13cffa992c49ccec39f301dd6afb69ff3c15104`.
+
+M4 was manually merged to `main` by merge commit
+`13b29a6d6d1f4d45249520d44432b01e4c33246f`.
+[Final main validation run 30252354381](https://github.com/WYUnknown89/Engine/actions/runs/30252354381)
+passed all six jobs for that merge commit. M4 is complete.
+
 ## Deferred platform validation
 
 **DEFERRED PLATFORM VALIDATION:** Native Windows Vulkan presentation/runtime:
@@ -222,17 +231,16 @@ available.
 ## Repository checks
 
 The complete closure diff was inspected and `git diff --check` passed. The
-closure change is documentation-only: README/governance/validation documents
+closure change was documentation-only: README/governance/validation documents
 plus the single authorized Windows-validation wording correction in ADR-0012.
-The working tree is required to be clean after the closure commit is created.
+Post-merge finalisation was also documentation-only and passed the repository
+format and diff checks.
 
-## Remaining closure gates
+## Final milestone state
 
-- push the documentation-only closure commit and pass final
-  `m4-vulkan-renderer` branch CI;
-- obtain independent confirmation of the closure commit;
-- manually merge to `main`;
-- pass final `main` CI before M4 becomes the known-good main baseline.
+M4 implementation, validation, independent review, closure, manual merge, and
+final `main` CI are complete. `main` is the known-good M4-complete baseline.
 
-M5 remains not started and requires planning, independent architecture review,
-and explicit implementation authorization.
+M5 remains not started. Its next permitted activity is planning, followed by
+independent architecture review and an approved decision-complete plan before
+an M5 branch or implementation may begin.

@@ -1,6 +1,6 @@
 # Changelog
 
-## M4 – Vulkan Renderer Foundation Closure Ready
+## M4 – Vulkan Renderer Foundation Complete
 
 ### Closure evidence
 
@@ -23,9 +23,12 @@
     Windows runtime environment is available. It is accepted as non-blocking,
     remains required when a suitable environment becomes available, and
     Windows MSVC CI coverage passed.
--   M4 remains at the closure gate on `m4-vulkan-renderer`; closure-commit
-    branch CI, manual merge, and final `main` CI are still required before it
-    is complete on `main`. M5 is not started.
+-   Closure-branch GitHub Actions run 30247445023 passed all six jobs. M4 was
+    manually merged to `main` by merge commit
+    `13b29a6d6d1f4d45249520d44432b01e4c33246f`; final `main` run 30252354381
+    passed all six jobs, and M4 is complete.
+-   M5 has not started and requires planning, independent architecture review,
+    and explicit implementation authorization.
 
 ## M3 – ECS Foundation Complete
 
