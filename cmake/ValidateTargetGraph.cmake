@@ -22,6 +22,8 @@ function(arpg_validate_target_graph)
         arpg_platform_glfw
         arpg_renderer_vulkan
         arpg_desktop_platform_contract
+        cgltf::cgltf
+        lodepng::lodepng
     )
     arpg_assert_target_does_not_link(
         arpg_gameplay
@@ -32,6 +34,8 @@ function(arpg_validate_target_graph)
         arpg_desktop_platform_contract
         glfw
         volk
+        cgltf::cgltf
+        lodepng::lodepng
     )
 
     if(TARGET arpg_tools)
@@ -41,6 +45,13 @@ function(arpg_validate_target_graph)
         arpg_assert_target_does_not_link(arpg_platform_glfw arpg_renderer_vulkan arpg_gameplay arpg_apps)
     endif()
     if(TARGET arpg_renderer_vulkan)
-        arpg_assert_target_does_not_link(arpg_renderer_vulkan arpg_platform_glfw arpg_gameplay arpg_apps)
+        arpg_assert_target_does_not_link(
+            arpg_renderer_vulkan
+            arpg_platform_glfw
+            arpg_gameplay
+            arpg_apps
+            cgltf::cgltf
+            lodepng::lodepng
+        )
     endif()
 endfunction()

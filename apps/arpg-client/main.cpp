@@ -1,3 +1,6 @@
+#include "arpg/assets/asset_manager.hpp"
+#include "arpg/assets/store.hpp"
+#include "arpg/assets/types.hpp"
 #include "arpg/diagnostics/timing_metrics.hpp"
 #include "arpg/logging/console_sink.hpp"
 #include "arpg/logging/logger.hpp"
@@ -33,8 +36,10 @@ struct ClientOptions {
 class Client final : public arpg::runtime::IRuntimeClient {
   public:
     Client(const ClientOptions options, arpg::platform::IPlatform& platform, arpg::renderer::Renderer* const renderer,
+           const arpg::renderer::GpuMeshHandle mesh, const arpg::renderer::GpuTextureHandle texture,
            arpg::logging::Logger& logger) noexcept
-        : options_(options), platform_(platform), renderer_(renderer), logger_(logger) {}
+        : options_(options), platform_(platform), renderer_(renderer), mesh_(mesh), texture_(texture), logger_(logger) {
+    }
 
     auto fixed_update(const arpg::runtime::FixedTickContext& context,
                       const arpg::input::InputSnapshot& input) noexcept -> arpg::runtime::CallbackControl override {
@@ -58,7 +63,8 @@ class Client final : public arpg::runtime::IRuntimeClient {
         }
         const auto extent = platform_.state().framebuffer_extent;
         const auto aspect = static_cast<float>(extent.width) / static_cast<float>(extent.height);
-        const auto result = renderer_->render({.camera = arpg::renderer::make_m4_smoke_camera(aspect)});
+        const auto result = renderer_->render(
+            {.camera = arpg::renderer::make_m4_smoke_camera(aspect), .mesh = mesh_, .texture = texture_});
         if (result.disposition == arpg::renderer::FrameDisposition::fatal_error) {
             static_cast<void>(logger_.write(arpg::logging::LogSeverity::error, "renderer", renderer_->last_error()));
             return arpg::runtime::CallbackControl::failure;
@@ -93,6 +99,8 @@ class Client final : public arpg::runtime::IRuntimeClient {
     ClientOptions options_{};
     arpg::platform::IPlatform& platform_;
     arpg::renderer::Renderer* renderer_{nullptr};
+    arpg::renderer::GpuMeshHandle mesh_{};
+    arpg::renderer::GpuTextureHandle texture_{};
     arpg::logging::Logger& logger_;
     std::uint64_t presented_frames_{0U};
 };
@@ -135,6 +143,20 @@ template <std::size_t Size>
     return converted_length < Size ? converted_length : Size - 1U;
 }
 
+[[nodiscard]] auto make_proof_mesh() -> arpg::assets::MeshAsset {
+    arpg::assets::MeshAsset mesh;
+    mesh.vertices = {
+        {.position = {-0.5F, -0.5F, 0.0F}, .normal = {0.2F, 0.3F, 1.0F}, .uv = {0.0F, 0.0F}},
+        {.position = {0.5F, -0.5F, 0.0F}, .normal = {1.0F, 0.3F, 0.2F}, .uv = {1.0F, 0.0F}},
+        {.position = {0.0F, 0.5F, 0.0F}, .normal = {0.2F, 1.0F, 0.3F}, .uv = {0.5F, 1.0F}},
+    };
+    mesh.indices = {0U, 1U, 2U};
+    mesh.submeshes = {{.first_index = 0U, .index_count = 3U}};
+    mesh.bounds_min = {-0.5F, -0.5F, 0.0F};
+    mesh.bounds_max = {0.5F, 0.5F, 0.0F};
+    return mesh;
+}
+
 } // namespace
 
 auto main(const int argument_count, char** const arguments) -> int {
@@ -159,19 +181,61 @@ auto main(const int argument_count, char** const arguments) -> int {
         }
         auto platform = std::move(platform_result.platform);
         std::unique_ptr<arpg::renderer::Renderer> renderer;
+        arpg::renderer::GpuMeshHandle gpu_mesh;
+        arpg::renderer::GpuTextureHandle gpu_texture;
         if (options.smoke_mode != SmokeMode::platform_only_ticks) {
+            auto asset_store = std::make_shared<arpg::assets::DirectoryAssetStore>(ARPG_M5_CLIENT_ASSET_ROOT);
+            const auto catalog = arpg::assets::read_catalog(*asset_store);
+            if (!catalog) {
+                static_cast<void>(logger.write(arpg::logging::LogSeverity::error, "assets", catalog.error().message));
+                return 1;
+            }
+            arpg::assets::AssetManager assets{catalog.value(), asset_store};
+            const auto vertex_id = arpg::assets::parse_asset_id("11111111-1111-4111-8111-111111111111").value();
+            const auto fragment_id = arpg::assets::parse_asset_id("22222222-2222-4222-8222-222222222222").value();
+            const auto vertex = assets.load<arpg::assets::ShaderAsset>(vertex_id);
+            const auto fragment = assets.load<arpg::assets::ShaderAsset>(fragment_id);
+            if (!vertex || !fragment) {
+                static_cast<void>(logger.write(arpg::logging::LogSeverity::error, "assets",
+                                               "cooked client shaders could not be loaded"));
+                return 1;
+            }
             auto renderer_result = arpg::renderer::create_renderer({
                 .platform = *platform,
                 .logger = logger,
-                .shaders = {.vertex = ARPG_M4_VERTEX_SHADER_PATH, .fragment = ARPG_M4_FRAGMENT_SHADER_PATH},
+                .shaders = {.vertex = assets.get(vertex.value())->spirv,
+                            .fragment = assets.get(fragment.value())->spirv},
             });
             if (!renderer_result.succeeded()) {
                 static_cast<void>(logger.write(arpg::logging::LogSeverity::error, "renderer", renderer_result.message));
                 return 1;
             }
             renderer = std::move(renderer_result.renderer);
+            auto proof_mesh = make_proof_mesh();
+            const auto mesh_payload = arpg::assets::serialize_payload(proof_mesh);
+            const auto mesh_id = arpg::assets::parse_asset_id("66666666-6666-4666-8666-666666666666").value();
+            const auto mesh_upload =
+                renderer->upload_mesh(mesh_id, arpg::assets::sha256(mesh_payload.value()), proof_mesh);
+            arpg::assets::TextureAsset proof_texture{
+                .width = 1U,
+                .height = 1U,
+                .colour_space = arpg::assets::ColourSpace::srgb,
+                .alpha_mode = arpg::assets::AlphaMode::opaque,
+                .rgba8 = {255U, 255U, 255U, 255U},
+            };
+            const auto texture_payload = arpg::assets::serialize_payload(proof_texture);
+            const auto texture_id = arpg::assets::parse_asset_id("77777777-7777-4777-8777-777777777777").value();
+            const auto texture_upload =
+                renderer->upload_texture(texture_id, arpg::assets::sha256(texture_payload.value()), proof_texture);
+            if (!mesh_upload || !texture_upload) {
+                static_cast<void>(logger.write(arpg::logging::LogSeverity::error, "renderer",
+                                               mesh_upload ? texture_upload.message : mesh_upload.message));
+                return 1;
+            }
+            gpu_mesh = mesh_upload.handle;
+            gpu_texture = texture_upload.handle;
         }
-        Client client{options, *platform, renderer.get(), logger};
+        Client client{options, *platform, renderer.get(), gpu_mesh, gpu_texture, logger};
         arpg::runtime::RunResult result{};
         {
             arpg::runtime::RuntimeLoop loop{

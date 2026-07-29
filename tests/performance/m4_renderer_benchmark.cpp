@@ -2,12 +2,14 @@
 #include "arpg/platform/desktop_platform.hpp"
 #include "arpg/renderer/renderer.hpp"
 #include "arpg/time/monotonic_clock.hpp"
+#include "m5_renderer_fixtures.hpp"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <exception>
 #include <memory>
 
 namespace {
@@ -37,6 +39,8 @@ constexpr std::size_t sample_count = 9U;
 }
 
 [[nodiscard]] auto render_presentations(arpg::platform::IDesktopPlatform& platform, arpg::renderer::Renderer& renderer,
+                                        const arpg::renderer::GpuMeshHandle mesh,
+                                        const arpg::renderer::GpuTextureHandle texture,
                                         const std::uint64_t count) -> bool {
     const auto initial = renderer.statistics().presented_frames;
     std::uint64_t attempts = 0U;
@@ -52,8 +56,8 @@ constexpr std::size_t sample_count = 9U;
         }
         const auto aspect =
             static_cast<float>(state.framebuffer_extent.width) / static_cast<float>(state.framebuffer_extent.height);
-        if (renderer.render({.camera = arpg::renderer::make_m4_smoke_camera(aspect)}).disposition ==
-            arpg::renderer::FrameDisposition::fatal_error) {
+        if (renderer.render({.camera = arpg::renderer::make_m4_smoke_camera(aspect), .mesh = mesh, .texture = texture})
+                .disposition == arpg::renderer::FrameDisposition::fatal_error) {
             return false;
         }
         ++attempts;
@@ -63,7 +67,7 @@ constexpr std::size_t sample_count = 9U;
 
 } // namespace
 
-auto main() -> int {
+auto run_benchmark() -> int {
     arpg::time::SteadyClock clock;
     arpg::logging::Logger logger{clock, arpg::logging::LogSeverity::error};
     auto platform_result = arpg::platform::create_desktop_platform();
@@ -72,17 +76,19 @@ auto main() -> int {
         return 1;
     }
     auto platform = std::move(platform_result.platform);
+    arpg::tests::m5::RendererProofAssets proof_assets;
     auto renderer_result = arpg::renderer::create_renderer({
         .platform = *platform,
         .logger = logger,
-        .shaders = {.vertex = ARPG_M4_VERTEX_SHADER_PATH, .fragment = ARPG_M4_FRAGMENT_SHADER_PATH},
+        .shaders = proof_assets.shader_views(),
     });
     if (!renderer_result.succeeded()) {
         std::fprintf(stderr, "renderer_error=%s\n", renderer_result.message.c_str());
         return 1;
     }
     auto renderer = std::move(renderer_result.renderer);
-    if (!render_presentations(*platform, *renderer, warmup_frames)) {
+    const auto [mesh, texture] = proof_assets.upload(*renderer);
+    if (!render_presentations(*platform, *renderer, mesh, texture, warmup_frames)) {
         std::fprintf(stderr, "warmup_failed=%.*s\n", static_cast<int>(renderer->last_error().size()),
                      renderer->last_error().data());
         return 1;
@@ -91,7 +97,7 @@ auto main() -> int {
     std::array<std::uint64_t, sample_count> durations{};
     for (auto& duration : durations) {
         const auto start = std::chrono::steady_clock::now();
-        if (!render_presentations(*platform, *renderer, frames_per_sample)) {
+        if (!render_presentations(*platform, *renderer, mesh, texture, frames_per_sample)) {
             std::fprintf(stderr, "measured_batch_failed=true\n");
             return 1;
         }
@@ -131,4 +137,15 @@ auto main() -> int {
                 static_cast<unsigned long long>(cpu_allocations), static_cast<unsigned long long>(gpu_allocations),
                 passed ? "true" : "false");
     return passed ? 0 : 1;
+}
+
+auto main() -> int {
+    try {
+        return run_benchmark();
+    } catch (const std::exception& exception) {
+        std::fprintf(stderr, "unexpected_exception=%s\n", exception.what());
+    } catch (...) {
+        std::fprintf(stderr, "unexpected_exception=unknown\n");
+    }
+    return 1;
 }

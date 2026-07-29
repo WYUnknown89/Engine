@@ -1,9 +1,14 @@
 #pragma once
 
+#include "arpg/assets/asset_id.hpp"
+#include "arpg/assets/sha256.hpp"
+#include "arpg/assets/types.hpp"
+
 #include <array>
+#include <compare>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -33,13 +38,39 @@ struct CameraMatrices {
 
 [[nodiscard]] auto make_m4_smoke_camera(float aspect_ratio) noexcept -> CameraMatrices;
 
-struct ShaderPaths {
-    std::filesystem::path vertex{};
-    std::filesystem::path fragment{};
+struct ShaderProgramViews {
+    std::span<const std::uint32_t> vertex{};
+    std::span<const std::uint32_t> fragment{};
 };
+
+template <typename Tag> class GpuAssetHandle {
+  public:
+    constexpr GpuAssetHandle() noexcept = default;
+    [[nodiscard]] constexpr auto valid() const noexcept -> bool {
+        return owner_token_ != 0U && generation_ != 0U && index_ != invalid_index;
+    }
+    auto operator<=>(const GpuAssetHandle&) const noexcept = default;
+
+  private:
+    static constexpr std::uint32_t invalid_index = ~std::uint32_t{0U};
+    constexpr GpuAssetHandle(const std::uintptr_t owner_token, const std::uint32_t index,
+                             const std::uint32_t generation) noexcept
+        : owner_token_(owner_token), index_(index), generation_(generation) {}
+    std::uintptr_t owner_token_{0U};
+    std::uint32_t index_{invalid_index};
+    std::uint32_t generation_{0U};
+    friend class Renderer;
+};
+
+struct GpuMeshTag;
+struct GpuTextureTag;
+using GpuMeshHandle = GpuAssetHandle<GpuMeshTag>;
+using GpuTextureHandle = GpuAssetHandle<GpuTextureTag>;
 
 struct FrameInput {
     CameraMatrices camera{};
+    GpuMeshHandle mesh{};
+    GpuTextureHandle texture{};
 };
 
 enum class FrameDisposition : std::uint8_t {
@@ -59,6 +90,8 @@ enum class RendererError : std::uint8_t {
     swapchain_failure,
     shader_failure,
     resource_failure,
+    resource_conflict,
+    invalid_handle,
     device_lost,
     internal_failure,
 };
@@ -93,7 +126,16 @@ struct RendererInfo {
 struct RendererCreateInfo {
     platform::IDesktopPlatform& platform;
     logging::Logger& logger;
-    ShaderPaths shaders{};
+    ShaderProgramViews shaders{};
+};
+
+template <typename Handle> struct GpuUploadResult {
+    Handle handle{};
+    RendererError error{RendererError::none};
+    std::string message{};
+
+    [[nodiscard]] auto succeeded() const noexcept -> bool { return handle.valid(); }
+    [[nodiscard]] explicit operator bool() const noexcept { return succeeded(); }
 };
 
 struct RendererCreateResult;
@@ -110,6 +152,10 @@ class Renderer final {
     auto operator=(Renderer&&) -> Renderer& = delete;
 
     [[nodiscard]] auto render(const FrameInput& input) noexcept -> FrameResult;
+    [[nodiscard]] auto upload_mesh(const assets::AssetId& id, const assets::Sha256Digest& digest,
+                                   const assets::MeshAsset& mesh) -> GpuUploadResult<GpuMeshHandle>;
+    [[nodiscard]] auto upload_texture(const assets::AssetId& id, const assets::Sha256Digest& digest,
+                                      const assets::TextureAsset& texture) -> GpuUploadResult<GpuTextureHandle>;
     [[nodiscard]] auto statistics() const noexcept -> RendererStatistics;
     [[nodiscard]] auto info() const noexcept -> RendererInfo;
     [[nodiscard]] auto last_error() const noexcept -> std::string_view;

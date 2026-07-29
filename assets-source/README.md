@@ -1,3 +1,11 @@
 # Source assets
 
-Authoring assets will live here from M5 onward. M0 contains no game assets.
+Tracked authoring assets live below this directory with strict sibling
+`.assetmeta` files. Build them with:
+
+```bash
+cmake --build --preset linux-gcc-debug --target arpg_assets
+```
+
+The generated `catalog.arpgcat` and immutable objects are written below the
+active build directory's `assets-compiled` directory and are not committed.

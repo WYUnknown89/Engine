@@ -51,6 +51,15 @@ arpg_enable_project_warnings(arpg_m1_unit_tests)
 arpg_register_format_sources(${ARPG_M1_UNIT_SOURCES})
 catch_discover_tests(arpg_m1_unit_tests PROPERTIES LABELS "unit;m1")
 
+add_executable(arpg_m5_asset_runtime_tests unit/m5_asset_runtime_tests.cpp)
+target_link_libraries(
+    arpg_m5_asset_runtime_tests
+    PRIVATE arpg::project_options arpg::core_engine Catch2::Catch2WithMain
+)
+arpg_enable_project_warnings(arpg_m5_asset_runtime_tests)
+arpg_register_format_sources(unit/m5_asset_runtime_tests.cpp)
+catch_discover_tests(arpg_m5_asset_runtime_tests PROPERTIES LABELS "unit;m5;assets;headless")
+
 set(ARPG_M1_INTEGRATION_SOURCES
     integration/m1_runtime_integration.cpp
 )
@@ -69,6 +78,48 @@ if(ARPG_BUILD_DESKTOP_CLIENT)
     arpg_enable_project_warnings(arpg_glfw_platform_tests)
     arpg_register_format_sources(${ARPG_GLFW_PLATFORM_TEST_SOURCES})
     catch_discover_tests(arpg_glfw_platform_tests PROPERTIES LABELS "unit;platform;m1")
+endif()
+
+if(ARPG_BUILD_TOOLS)
+    set(ARPG_M5_ASSET_TEST_SOURCES
+        unit/m5_asset_tests.cpp
+    )
+    add_executable(arpg_m5_asset_tests ${ARPG_M5_ASSET_TEST_SOURCES})
+    target_include_directories(arpg_m5_asset_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    target_link_libraries(
+        arpg_m5_asset_tests
+        PRIVATE
+            arpg::project_options
+            arpg::core_engine
+            arpg::tools
+            lodepng::lodepng
+            Catch2::Catch2WithMain
+    )
+    arpg_enable_project_warnings(arpg_m5_asset_tests)
+    arpg_register_format_sources(${ARPG_M5_ASSET_TEST_SOURCES} support/m5_asset_fixtures.hpp)
+    catch_discover_tests(arpg_m5_asset_tests PROPERTIES LABELS "unit;integration;m5;assets")
+
+    add_executable(arpg_m5_asset_allocation_tests unit/m5_asset_allocation_tests.cpp)
+    target_include_directories(arpg_m5_asset_allocation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    target_link_libraries(
+        arpg_m5_asset_allocation_tests
+        PRIVATE arpg::project_options arpg::core_engine arpg::tools lodepng::lodepng
+    )
+    arpg_enable_project_warnings(arpg_m5_asset_allocation_tests)
+    arpg_register_format_sources(unit/m5_asset_allocation_tests.cpp)
+    add_test(NAME "M5 prepared asset access allocates and reads nothing" COMMAND arpg_m5_asset_allocation_tests)
+    set_tests_properties(
+        "M5 prepared asset access allocates and reads nothing"
+        PROPERTIES LABELS "unit;m5;assets;allocation")
+
+    add_executable(arpg_m5_asset_benchmark performance/m5_asset_benchmark.cpp)
+    target_include_directories(arpg_m5_asset_benchmark PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    target_link_libraries(
+        arpg_m5_asset_benchmark
+        PRIVATE arpg::project_options arpg::core_engine arpg::tools lodepng::lodepng
+    )
+    arpg_enable_project_warnings(arpg_m5_asset_benchmark)
+    arpg_register_format_sources(performance/m5_asset_benchmark.cpp)
 endif()
 
 set(ARPG_M2_MEMORY_SOURCES
@@ -201,6 +252,7 @@ if(ARPG_BUILD_DESKTOP_CLIENT)
         arpg_m4_vulkan_integration
         PRIVATE
             "${CMAKE_SOURCE_DIR}/core-engine/renderer/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/support"
     )
     target_compile_definitions(arpg_m4_vulkan_integration PRIVATE ARPG_ENABLE_RENDERER_TEST_HOOKS=1)
     target_link_libraries(
@@ -215,6 +267,7 @@ if(ARPG_BUILD_DESKTOP_CLIENT)
     arpg_register_format_sources(integration/m4_vulkan_integration.cpp)
 
     add_executable(arpg_m4_renderer_allocation_tests unit/m4_renderer_allocation_tests.cpp)
+    target_include_directories(arpg_m4_renderer_allocation_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     target_link_libraries(
         arpg_m4_renderer_allocation_tests
         PRIVATE
@@ -228,6 +281,7 @@ if(ARPG_BUILD_DESKTOP_CLIENT)
     arpg_register_format_sources(unit/m4_renderer_allocation_tests.cpp)
 
     add_executable(arpg_m4_renderer_benchmark performance/m4_renderer_benchmark.cpp)
+    target_include_directories(arpg_m4_renderer_benchmark PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
     target_link_libraries(
         arpg_m4_renderer_benchmark
         PRIVATE

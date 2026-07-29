@@ -2,12 +2,14 @@
 #include "arpg/platform/desktop_platform.hpp"
 #include "arpg/renderer/renderer.hpp"
 #include "arpg/time/monotonic_clock.hpp"
+#include "m5_renderer_fixtures.hpp"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <limits>
 #include <memory>
 #include <new>
@@ -94,6 +96,7 @@ void deallocate_aligned(void* const memory) noexcept {
 }
 
 [[nodiscard]] auto warm_up(arpg::platform::IDesktopPlatform& platform, arpg::renderer::Renderer& renderer,
+                           const arpg::renderer::GpuMeshHandle mesh, const arpg::renderer::GpuTextureHandle texture,
                            const std::uint64_t presentations) -> bool {
     const auto initial = renderer.statistics().presented_frames;
     std::uint64_t attempts = 0U;
@@ -109,8 +112,8 @@ void deallocate_aligned(void* const memory) noexcept {
         }
         const auto aspect =
             static_cast<float>(state.framebuffer_extent.width) / static_cast<float>(state.framebuffer_extent.height);
-        if (renderer.render({.camera = arpg::renderer::make_m4_smoke_camera(aspect)}).disposition ==
-            arpg::renderer::FrameDisposition::fatal_error) {
+        if (renderer.render({.camera = arpg::renderer::make_m4_smoke_camera(aspect), .mesh = mesh, .texture = texture})
+                .disposition == arpg::renderer::FrameDisposition::fatal_error) {
             return false;
         }
         ++attempts;
@@ -163,7 +166,7 @@ void operator delete[](void* const memory, const std::size_t, const std::align_v
     deallocate_aligned(memory);
 }
 
-auto main() -> int {
+auto run_test() -> int {
     arpg::time::SteadyClock clock;
     arpg::logging::Logger logger{clock, arpg::logging::LogSeverity::error};
     auto platform_result = arpg::platform::create_desktop_platform();
@@ -172,19 +175,21 @@ auto main() -> int {
         return 1;
     }
     auto platform = std::move(platform_result.platform);
+    arpg::tests::m5::RendererProofAssets proof_assets;
     auto renderer_result = arpg::renderer::create_renderer({
         .platform = *platform,
         .logger = logger,
-        .shaders = {.vertex = ARPG_M4_VERTEX_SHADER_PATH, .fragment = ARPG_M4_FRAGMENT_SHADER_PATH},
+        .shaders = proof_assets.shader_views(),
     });
     if (!renderer_result.succeeded()) {
         std::fprintf(stderr, "renderer_error=%s\n", renderer_result.message.c_str());
         return 1;
     }
     auto renderer = std::move(renderer_result.renderer);
+    const auto [mesh, texture] = proof_assets.upload(*renderer);
     constexpr std::uint64_t warmup_presentations = 120U;
     constexpr std::uint64_t measured_presentations = 120U;
-    if (!warm_up(*platform, *renderer, warmup_presentations)) {
+    if (!warm_up(*platform, *renderer, mesh, texture, warmup_presentations)) {
         std::fprintf(stderr, "warmup_failed=true\n");
         return 1;
     }
@@ -196,7 +201,8 @@ auto main() -> int {
     }
     const auto aspect =
         static_cast<float>(state.framebuffer_extent.width) / static_cast<float>(state.framebuffer_extent.height);
-    const arpg::renderer::FrameInput input{.camera = arpg::renderer::make_m4_smoke_camera(aspect)};
+    const arpg::renderer::FrameInput input{
+        .camera = arpg::renderer::make_m4_smoke_camera(aspect), .mesh = mesh, .texture = texture};
     const auto before = renderer->statistics();
     process_allocation_count.store(0U, std::memory_order_relaxed);
     project_allocation_count.store(0U, std::memory_order_relaxed);
@@ -230,4 +236,17 @@ auto main() -> int {
         static_cast<unsigned long long>(renderer_cpu_allocations), static_cast<unsigned long long>(gpu_allocations),
         static_cast<unsigned long long>(after.validation_errors - before.validation_errors), passed ? "true" : "false");
     return passed ? 0 : 1;
+}
+
+auto main() -> int {
+    try {
+        return run_test();
+    } catch (const std::exception& exception) {
+        tracking.store(false, std::memory_order_relaxed);
+        std::fprintf(stderr, "unexpected_exception=%s\n", exception.what());
+    } catch (...) {
+        tracking.store(false, std::memory_order_relaxed);
+        std::fprintf(stderr, "unexpected_exception=unknown\n");
+    }
+    return 1;
 }

@@ -5,7 +5,6 @@
 #include "arpg/platform/vulkan_surface_capability.hpp"
 #include "detail/dedicated_gpu_allocator.hpp"
 #include "detail/renderer_policy.hpp"
-#include "detail/shader_loader.hpp"
 #if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
 #include "detail/renderer_test_hooks.hpp"
 #endif
@@ -138,6 +137,27 @@ struct DepthImage {
     bool initialized{false};
 };
 
+struct TextureImage {
+    VkImage handle{VK_NULL_HANDLE};
+    VkImageView view{VK_NULL_HANDLE};
+    VkSampler sampler{VK_NULL_HANDLE};
+    detail::GpuAllocation allocation{};
+};
+
+struct GpuMeshResource {
+    assets::AssetId id{};
+    assets::Sha256Digest digest{};
+    Buffer buffer{};
+    VkDeviceSize index_offset{0U};
+    std::uint32_t index_count{0U};
+};
+
+struct GpuTextureResource {
+    assets::AssetId id{};
+    assets::Sha256Digest digest{};
+    TextureImage image{};
+};
+
 struct FrameContext {
     VkCommandPool command_pool{VK_NULL_HANDLE};
     VkCommandBuffer command_buffer{VK_NULL_HANDLE};
@@ -209,6 +229,53 @@ constexpr std::array<std::uint32_t, cube_index_count> cube_indices{
                        [name](const auto& extension) { return std::strcmp(extension.extensionName, name) == 0; });
 }
 
+[[nodiscard]] auto valid_mesh_asset(const assets::MeshAsset& mesh) noexcept -> bool {
+    if (mesh.vertices.empty() || mesh.indices.empty() || mesh.submeshes.empty() ||
+        mesh.vertices.size() > std::numeric_limits<std::uint32_t>::max() ||
+        mesh.indices.size() > std::numeric_limits<std::uint32_t>::max()) {
+        return false;
+    }
+    for (const auto& vertex : mesh.vertices) {
+        const auto finite = [](const float value) { return std::isfinite(value); };
+        if (!std::all_of(vertex.position.begin(), vertex.position.end(), finite) ||
+            !std::all_of(vertex.normal.begin(), vertex.normal.end(), finite) ||
+            !std::all_of(vertex.uv.begin(), vertex.uv.end(), finite)) {
+            return false;
+        }
+    }
+    if (std::any_of(mesh.indices.begin(), mesh.indices.end(),
+                    [&](const std::uint32_t index) { return index >= mesh.vertices.size(); })) {
+        return false;
+    }
+    return std::all_of(mesh.submeshes.begin(), mesh.submeshes.end(), [&](const assets::MeshSubmesh& submesh) {
+        return submesh.index_count != 0U && submesh.first_index <= mesh.indices.size() &&
+               submesh.index_count <= mesh.indices.size() - submesh.first_index;
+    });
+}
+
+[[nodiscard]] auto valid_texture_asset(const assets::TextureAsset& texture) noexcept -> bool {
+    if (texture.width == 0U || texture.height == 0U ||
+        (texture.colour_space != assets::ColourSpace::srgb && texture.colour_space != assets::ColourSpace::linear) ||
+        (texture.alpha_mode != assets::AlphaMode::straight && texture.alpha_mode != assets::AlphaMode::opaque)) {
+        return false;
+    }
+    const auto width = static_cast<std::uint64_t>(texture.width);
+    const auto height = static_cast<std::uint64_t>(texture.height);
+    if (width > std::numeric_limits<std::uint64_t>::max() / height ||
+        width * height > std::numeric_limits<std::uint64_t>::max() / 4ULL ||
+        width * height * 4ULL != texture.rgba8.size()) {
+        return false;
+    }
+    if (texture.alpha_mode == assets::AlphaMode::opaque) {
+        for (std::size_t index = 3U; index < texture.rgba8.size(); index += 4U) {
+            if (texture.rgba8[index] != 255U) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 #if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
@@ -232,8 +299,10 @@ void fail_next_recreation_allocation_at(const RecreationAllocationPoint point) n
 class Renderer::Impl {
   public:
     explicit Impl(RendererCreateInfo create_info)
-        : platform_(create_info.platform), logger_(create_info.logger), shader_paths_(std::move(create_info.shaders)),
-          swapchain_(&cpu_resource_) {}
+        : platform_(create_info.platform), logger_(create_info.logger),
+          vertex_shader_(create_info.shaders.vertex.begin(), create_info.shaders.vertex.end()),
+          fragment_shader_(create_info.shaders.fragment.begin(), create_info.shaders.fragment.end()),
+          swapchain_(&cpu_resource_), owner_token_(reinterpret_cast<std::uintptr_t>(this)) {}
 
     ~Impl() { shutdown(); }
 
@@ -242,6 +311,10 @@ class Renderer::Impl {
 
     [[nodiscard]] auto initialize() -> RendererError;
     [[nodiscard]] auto render(const FrameInput& input) noexcept -> FrameResult;
+    [[nodiscard]] auto upload_mesh(const assets::AssetId& id, const assets::Sha256Digest& digest,
+                                   const assets::MeshAsset& mesh) -> GpuUploadResult<GpuMeshHandle>;
+    [[nodiscard]] auto upload_texture(const assets::AssetId& id, const assets::Sha256Digest& digest,
+                                      const assets::TextureAsset& texture) -> GpuUploadResult<GpuTextureHandle>;
     void shutdown() noexcept;
 
     [[nodiscard]] auto statistics() const noexcept -> RendererStatistics {
@@ -283,11 +356,12 @@ class Renderer::Impl {
     [[nodiscard]] auto create_depth_image(VkExtent2D extent, VkFormat format, DepthImage& output) -> bool;
     void destroy_buffer(Buffer& buffer) noexcept;
     void destroy_depth_image(DepthImage& image) noexcept;
+    void destroy_texture_image(TextureImage& image) noexcept;
     void destroy_swapchain(SwapchainState& state) noexcept;
     [[nodiscard]] auto flush_allocation(const detail::GpuAllocation& allocation, VkDeviceSize offset,
                                         VkDeviceSize size) noexcept -> bool;
-    [[nodiscard]] auto record_frame(FrameContext& frame, SwapchainImage& image,
-                                    std::uint32_t image_index) noexcept -> bool;
+    [[nodiscard]] auto record_frame(FrameContext& frame, SwapchainImage& image, std::uint32_t image_index,
+                                    const FrameInput& input) noexcept -> bool;
     [[nodiscard]] auto update_camera(FrameContext& frame, const CameraMatrices& camera) noexcept -> bool;
     [[nodiscard]] auto handle_surface_loss() noexcept -> bool;
     void set_error(RendererError error, std::string_view message) noexcept;
@@ -301,7 +375,8 @@ class Renderer::Impl {
 
     platform::IDesktopPlatform& platform_;
     logging::Logger& logger_;
-    ShaderPaths shader_paths_;
+    std::vector<std::uint32_t> vertex_shader_;
+    std::vector<std::uint32_t> fragment_shader_;
     CountingMemoryResource cpu_resource_{};
     RendererStatistics statistics_{};
     RendererInfo info_{};
@@ -337,7 +412,10 @@ class Renderer::Impl {
     std::uint32_t frame_slot_{0U};
     Buffer cube_buffer_{};
     VkDeviceSize index_offset_{sizeof(cube_vertices)};
+    std::vector<GpuMeshResource> meshes_{};
+    std::vector<GpuTextureResource> textures_{};
     SwapchainState swapchain_;
+    std::uintptr_t owner_token_{0U};
     bool initialized_{false};
     bool fatal_{false};
     bool surface_recovery_attempted_{false};
@@ -851,6 +929,24 @@ void Renderer::Impl::destroy_depth_image(DepthImage& image) noexcept {
     image = {};
 }
 
+void Renderer::Impl::destroy_texture_image(TextureImage& image) noexcept {
+    if (device_ == VK_NULL_HANDLE) {
+        image = {};
+        return;
+    }
+    if (image.sampler != VK_NULL_HANDLE) {
+        device_table_.vkDestroySampler(device_, image.sampler, nullptr);
+    }
+    if (image.view != VK_NULL_HANDLE) {
+        device_table_.vkDestroyImageView(device_, image.view, nullptr);
+    }
+    if (image.handle != VK_NULL_HANDLE) {
+        device_table_.vkDestroyImage(device_, image.handle, nullptr);
+    }
+    gpu_allocator_.release(image.allocation);
+    image = {};
+}
+
 auto Renderer::Impl::create_pipeline_cache_and_layouts() -> bool {
     const auto cache_info = vk_structure<VkPipelineCacheCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO);
     if (device_table_.vkCreatePipelineCache(device_, &cache_info, nullptr, &pipeline_cache_) != VK_SUCCESS) {
@@ -863,10 +959,16 @@ auto Renderer::Impl::create_pipeline_cache_and_layouts() -> bool {
     camera_binding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
     camera_binding.descriptorCount = 1U;
     camera_binding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    VkDescriptorSetLayoutBinding texture_binding{};
+    texture_binding.binding = 1U;
+    texture_binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    texture_binding.descriptorCount = 1U;
+    texture_binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    const std::array descriptor_bindings{camera_binding, texture_binding};
     auto descriptor_layout_info =
         vk_structure<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
-    descriptor_layout_info.bindingCount = 1U;
-    descriptor_layout_info.pBindings = &camera_binding;
+    descriptor_layout_info.bindingCount = static_cast<std::uint32_t>(descriptor_bindings.size());
+    descriptor_layout_info.pBindings = descriptor_bindings.data();
     if (device_table_.vkCreateDescriptorSetLayout(device_, &descriptor_layout_info, nullptr, &descriptor_set_layout_) !=
         VK_SUCCESS) {
         set_error(RendererError::resource_failure, "Camera descriptor layout creation failed");
@@ -886,13 +988,15 @@ auto Renderer::Impl::create_pipeline_cache_and_layouts() -> bool {
 }
 
 auto Renderer::Impl::create_frame_resources() -> bool {
-    VkDescriptorPoolSize pool_size{};
-    pool_size.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    pool_size.descriptorCount = frame_slot_count;
+    std::array<VkDescriptorPoolSize, 2U> pool_sizes{};
+    pool_sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    pool_sizes[0].descriptorCount = frame_slot_count;
+    pool_sizes[1].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    pool_sizes[1].descriptorCount = frame_slot_count;
     auto pool_info = vk_structure<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
     pool_info.maxSets = frame_slot_count;
-    pool_info.poolSizeCount = 1U;
-    pool_info.pPoolSizes = &pool_size;
+    pool_info.poolSizeCount = static_cast<std::uint32_t>(pool_sizes.size());
+    pool_info.pPoolSizes = pool_sizes.data();
     if (device_table_.vkCreateDescriptorPool(device_, &pool_info, nullptr, &descriptor_pool_) != VK_SUCCESS) {
         set_error(RendererError::resource_failure, "Camera descriptor pool creation failed");
         return false;
@@ -1073,25 +1177,239 @@ auto Renderer::Impl::create_cube() -> bool {
     return true;
 }
 
+auto Renderer::Impl::upload_mesh(const assets::AssetId& id, const assets::Sha256Digest& digest,
+                                 const assets::MeshAsset& mesh) -> GpuUploadResult<GpuMeshHandle> {
+    if (!initialized_ || !id.valid() || !valid_mesh_asset(mesh) ||
+        meshes_.size() >= std::numeric_limits<std::uint32_t>::max()) {
+        return {.error = RendererError::invalid_configuration, .message = "mesh upload arguments are invalid"};
+    }
+    for (std::size_t index = 0U; index < meshes_.size(); ++index) {
+        if (meshes_[index].id != id) {
+            continue;
+        }
+        if (meshes_[index].digest != digest) {
+            return {.error = RendererError::resource_conflict,
+                    .message = "a different artifact digest is already resident for this mesh AssetId"};
+        }
+        return {.handle = GpuMeshHandle{owner_token_, static_cast<std::uint32_t>(index), 1U}};
+    }
+    const auto vertex_bytes = static_cast<VkDeviceSize>(mesh.vertices.size() * sizeof(assets::MeshVertex));
+    const auto index_bytes = static_cast<VkDeviceSize>(mesh.indices.size() * sizeof(std::uint32_t));
+    if (vertex_bytes > std::numeric_limits<VkDeviceSize>::max() - index_bytes) {
+        return {.error = RendererError::resource_failure, .message = "mesh upload byte size overflows"};
+    }
+    GpuMeshResource resource{.id = id,
+                             .digest = digest,
+                             .index_offset = vertex_bytes,
+                             .index_count = static_cast<std::uint32_t>(mesh.indices.size())};
+    const auto total_bytes = vertex_bytes + index_bytes;
+    if (!create_buffer({.size = total_bytes,
+                        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                        .memory = {.required = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                   .preferred = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT},
+                        .mapped = true},
+                       resource.buffer)) {
+        return {.error = error_, .message = std::string{last_error()}};
+    }
+    std::memcpy(resource.buffer.allocation.mapped, mesh.vertices.data(), static_cast<std::size_t>(vertex_bytes));
+    auto* const index_destination =
+        static_cast<std::byte*>(resource.buffer.allocation.mapped) + static_cast<std::ptrdiff_t>(vertex_bytes);
+    std::memcpy(index_destination, mesh.indices.data(), static_cast<std::size_t>(index_bytes));
+    if (!flush_allocation(resource.buffer.allocation, 0U, total_bytes)) {
+        destroy_buffer(resource.buffer);
+        return {.error = error_, .message = std::string{last_error()}};
+    }
+    try {
+        meshes_.push_back(resource);
+    } catch (const std::bad_alloc&) {
+        destroy_buffer(resource.buffer);
+        return {.error = RendererError::resource_failure, .message = "mesh resource cache allocation failed"};
+    }
+    name_object(VK_OBJECT_TYPE_BUFFER, handle_value(meshes_.back().buffer.handle), "m5-mesh-vertex-index-buffer");
+    return {.handle = GpuMeshHandle{owner_token_, static_cast<std::uint32_t>(meshes_.size() - 1U), 1U}};
+}
+
+auto Renderer::Impl::upload_texture(const assets::AssetId& id, const assets::Sha256Digest& digest,
+                                    const assets::TextureAsset& texture) -> GpuUploadResult<GpuTextureHandle> {
+    if (!initialized_ || !id.valid() || !valid_texture_asset(texture) ||
+        textures_.size() >= std::numeric_limits<std::uint32_t>::max()) {
+        return {.error = RendererError::invalid_configuration, .message = "texture upload arguments are invalid"};
+    }
+    for (std::size_t index = 0U; index < textures_.size(); ++index) {
+        if (textures_[index].id != id) {
+            continue;
+        }
+        if (textures_[index].digest != digest) {
+            return {.error = RendererError::resource_conflict,
+                    .message = "a different artifact digest is already resident for this texture AssetId"};
+        }
+        return {.handle = GpuTextureHandle{owner_token_, static_cast<std::uint32_t>(index), 1U}};
+    }
+    Buffer staging{};
+    const auto byte_size = static_cast<VkDeviceSize>(texture.rgba8.size());
+    if (!create_buffer({.size = byte_size,
+                        .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                        .memory = {.required = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                   .preferred = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT},
+                        .mapped = true},
+                       staging)) {
+        return {.error = error_, .message = std::string{last_error()}};
+    }
+    std::memcpy(staging.allocation.mapped, texture.rgba8.data(), texture.rgba8.size());
+    if (!flush_allocation(staging.allocation, 0U, byte_size)) {
+        destroy_buffer(staging);
+        return {.error = error_, .message = std::string{last_error()}};
+    }
+    GpuTextureResource resource{.id = id, .digest = digest};
+    const auto format =
+        texture.colour_space == assets::ColourSpace::srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    auto image_info = vk_structure<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+    image_info.imageType = VK_IMAGE_TYPE_2D;
+    image_info.format = format;
+    image_info.extent = {.width = texture.width, .height = texture.height, .depth = 1U};
+    image_info.mipLevels = 1U;
+    image_info.arrayLayers = 1U;
+    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
+    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image_info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (device_table_.vkCreateImage(device_, &image_info, nullptr, &resource.image.handle) != VK_SUCCESS) {
+        destroy_buffer(staging);
+        return {.error = RendererError::resource_failure, .message = "texture image creation failed"};
+    }
+    VkMemoryRequirements requirements{};
+    device_table_.vkGetImageMemoryRequirements(device_, resource.image.handle, &requirements);
+    if (!gpu_allocator_.allocate(
+            requirements,
+            {.required = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, .preferred = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT}, false,
+            resource.image.allocation) ||
+        device_table_.vkBindImageMemory(device_, resource.image.handle, resource.image.allocation.memory, 0U) !=
+            VK_SUCCESS) {
+        destroy_buffer(staging);
+        destroy_texture_image(resource.image);
+        return {.error = RendererError::resource_failure, .message = "texture memory allocation or binding failed"};
+    }
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer command = VK_NULL_HANDLE;
+    VkFence fence = VK_NULL_HANDLE;
+    auto pool_info = vk_structure<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
+    pool_info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    pool_info.queueFamilyIndex = queues_.graphics_family;
+    bool success = device_table_.vkCreateCommandPool(device_, &pool_info, nullptr, &pool) == VK_SUCCESS;
+    if (success) {
+        auto allocate_info = vk_structure<VkCommandBufferAllocateInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO);
+        allocate_info.commandPool = pool;
+        allocate_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocate_info.commandBufferCount = 1U;
+        const auto fence_info = vk_structure<VkFenceCreateInfo>(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO);
+        success = device_table_.vkAllocateCommandBuffers(device_, &allocate_info, &command) == VK_SUCCESS &&
+                  device_table_.vkCreateFence(device_, &fence_info, nullptr, &fence) == VK_SUCCESS;
+    }
+    if (success) {
+        auto begin = vk_structure<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        success = device_table_.vkBeginCommandBuffer(command, &begin) == VK_SUCCESS;
+    }
+    if (success) {
+        auto to_transfer = vk_structure<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
+        to_transfer.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+        to_transfer.dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        to_transfer.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        to_transfer.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        to_transfer.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_transfer.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        to_transfer.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        to_transfer.image = resource.image.handle;
+        to_transfer.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                        .baseMipLevel = 0U,
+                                        .levelCount = 1U,
+                                        .baseArrayLayer = 0U,
+                                        .layerCount = 1U};
+        auto dependency = vk_structure<VkDependencyInfo>(VK_STRUCTURE_TYPE_DEPENDENCY_INFO);
+        dependency.imageMemoryBarrierCount = 1U;
+        dependency.pImageMemoryBarriers = &to_transfer;
+        device_table_.vkCmdPipelineBarrier2(command, &dependency);
+        VkBufferImageCopy copy{};
+        copy.imageSubresource = {
+            .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0U, .baseArrayLayer = 0U, .layerCount = 1U};
+        copy.imageExtent = {.width = texture.width, .height = texture.height, .depth = 1U};
+        device_table_.vkCmdCopyBufferToImage(command, staging.handle, resource.image.handle,
+                                             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1U, &copy);
+        auto to_sampled = to_transfer;
+        to_sampled.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+        to_sampled.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        to_sampled.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        to_sampled.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        to_sampled.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_sampled.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        dependency.pImageMemoryBarriers = &to_sampled;
+        device_table_.vkCmdPipelineBarrier2(command, &dependency);
+        success = device_table_.vkEndCommandBuffer(command) == VK_SUCCESS;
+    }
+    if (success) {
+        auto command_info = vk_structure<VkCommandBufferSubmitInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO);
+        command_info.commandBuffer = command;
+        auto submit = vk_structure<VkSubmitInfo2>(VK_STRUCTURE_TYPE_SUBMIT_INFO_2);
+        submit.commandBufferInfoCount = 1U;
+        submit.pCommandBufferInfos = &command_info;
+        success = device_table_.vkQueueSubmit2(graphics_queue_, 1U, &submit, fence) == VK_SUCCESS &&
+                  device_table_.vkWaitForFences(device_, 1U, &fence, VK_TRUE,
+                                                std::numeric_limits<std::uint64_t>::max()) == VK_SUCCESS;
+    }
+    if (fence != VK_NULL_HANDLE) {
+        device_table_.vkDestroyFence(device_, fence, nullptr);
+    }
+    if (pool != VK_NULL_HANDLE) {
+        device_table_.vkDestroyCommandPool(device_, pool, nullptr);
+    }
+    destroy_buffer(staging);
+    if (!success) {
+        destroy_texture_image(resource.image);
+        return {.error = RendererError::resource_failure, .message = "texture transfer failed"};
+    }
+    auto view_info = vk_structure<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+    view_info.image = resource.image.handle;
+    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view_info.format = format;
+    view_info.subresourceRange = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                  .baseMipLevel = 0U,
+                                  .levelCount = 1U,
+                                  .baseArrayLayer = 0U,
+                                  .layerCount = 1U};
+    auto sampler_info = vk_structure<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
+    sampler_info.magFilter = VK_FILTER_LINEAR;
+    sampler_info.minFilter = VK_FILTER_LINEAR;
+    sampler_info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sampler_info.minLod = 0.0F;
+    sampler_info.maxLod = 0.0F;
+    if (device_table_.vkCreateImageView(device_, &view_info, nullptr, &resource.image.view) != VK_SUCCESS ||
+        device_table_.vkCreateSampler(device_, &sampler_info, nullptr, &resource.image.sampler) != VK_SUCCESS) {
+        destroy_texture_image(resource.image);
+        return {.error = RendererError::resource_failure, .message = "texture view or sampler creation failed"};
+    }
+    try {
+        textures_.push_back(resource);
+    } catch (const std::bad_alloc&) {
+        destroy_texture_image(resource.image);
+        return {.error = RendererError::resource_failure, .message = "texture resource cache allocation failed"};
+    }
+    name_object(VK_OBJECT_TYPE_IMAGE, handle_value(textures_.back().image.handle), "m5-texture-image");
+    return {.handle = GpuTextureHandle{owner_token_, static_cast<std::uint32_t>(textures_.size() - 1U), 1U}};
+}
+
 auto Renderer::Impl::create_pipeline(const PipelineFormats formats, VkPipeline& output) -> bool {
-    auto vertex_shader = detail::load_spirv_file(shader_paths_.vertex);
-    if (!vertex_shader.succeeded()) {
-        set_error(RendererError::shader_failure, detail::spirv_load_error_message(vertex_shader.error));
-        return false;
-    }
-    auto fragment_shader = detail::load_spirv_file(shader_paths_.fragment);
-    if (!fragment_shader.succeeded()) {
-        set_error(RendererError::shader_failure, detail::spirv_load_error_message(fragment_shader.error));
-        return false;
-    }
     VkShaderModule vertex_module = VK_NULL_HANDLE;
     VkShaderModule fragment_module = VK_NULL_HANDLE;
     auto vertex_info = vk_structure<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-    vertex_info.codeSize = vertex_shader.words.size() * sizeof(std::uint32_t);
-    vertex_info.pCode = vertex_shader.words.data();
+    vertex_info.codeSize = vertex_shader_.size() * sizeof(std::uint32_t);
+    vertex_info.pCode = vertex_shader_.data();
     auto fragment_info = vk_structure<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-    fragment_info.codeSize = fragment_shader.words.size() * sizeof(std::uint32_t);
-    fragment_info.pCode = fragment_shader.words.data();
+    fragment_info.codeSize = fragment_shader_.size() * sizeof(std::uint32_t);
+    fragment_info.pCode = fragment_shader_.data();
     bool success = device_table_.vkCreateShaderModule(device_, &vertex_info, nullptr, &vertex_module) == VK_SUCCESS &&
                    device_table_.vkCreateShaderModule(device_, &fragment_info, nullptr, &fragment_module) == VK_SUCCESS;
     if (!success) {
@@ -1109,17 +1427,21 @@ auto Renderer::Impl::create_pipeline(const PipelineFormats formats, VkPipeline& 
     stages[1].pName = "main";
     VkVertexInputBindingDescription binding{};
     binding.binding = 0U;
-    binding.stride = sizeof(Vertex);
+    binding.stride = sizeof(assets::MeshVertex);
     binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-    std::array<VkVertexInputAttributeDescription, 2U> attributes{};
+    std::array<VkVertexInputAttributeDescription, 3U> attributes{};
     attributes[0].location = 0U;
     attributes[0].binding = 0U;
     attributes[0].format = VK_FORMAT_R32G32B32_SFLOAT;
-    attributes[0].offset = static_cast<std::uint32_t>(offsetof(Vertex, position));
+    attributes[0].offset = static_cast<std::uint32_t>(offsetof(assets::MeshVertex, position));
     attributes[1].location = 1U;
     attributes[1].binding = 0U;
     attributes[1].format = VK_FORMAT_R32G32B32_SFLOAT;
-    attributes[1].offset = static_cast<std::uint32_t>(offsetof(Vertex, colour));
+    attributes[1].offset = static_cast<std::uint32_t>(offsetof(assets::MeshVertex, normal));
+    attributes[2].location = 2U;
+    attributes[2].binding = 0U;
+    attributes[2].format = VK_FORMAT_R32G32_SFLOAT;
+    attributes[2].offset = static_cast<std::uint32_t>(offsetof(assets::MeshVertex, uv));
     auto vertex_input =
         vk_structure<VkPipelineVertexInputStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO);
     vertex_input.vertexBindingDescriptionCount = 1U;
@@ -1428,12 +1750,13 @@ auto Renderer::Impl::recover_surface() noexcept -> bool {
 }
 
 auto Renderer::Impl::initialize() -> RendererError {
-    if (shader_paths_.vertex.empty() || shader_paths_.fragment.empty()) {
-        set_error(RendererError::invalid_configuration, "M4 vertex and fragment shader paths are required");
+    if (vertex_shader_.empty() || fragment_shader_.empty() || vertex_shader_.front() != 0x07230203U ||
+        fragment_shader_.front() != 0x07230203U) {
+        set_error(RendererError::invalid_configuration, "Cooked vertex and fragment SPIR-V assets are required");
         return error_;
     }
     if (!create_instance() || !select_physical_device() || !create_device() || !create_pipeline_cache_and_layouts() ||
-        !create_frame_resources() || !create_cube() || !recreate_swapchain(false)) {
+        !create_frame_resources() || !recreate_swapchain(false)) {
         return error_;
     }
     initialized_ = true;
@@ -1455,7 +1778,31 @@ auto Renderer::Impl::update_camera(FrameContext& frame, const CameraMatrices& ca
     return true;
 }
 
-auto Renderer::Impl::record_frame(FrameContext& frame, SwapchainImage& image, const std::uint32_t) noexcept -> bool {
+auto Renderer::Impl::record_frame(FrameContext& frame, SwapchainImage& image, const std::uint32_t,
+                                  const FrameInput& input) noexcept -> bool {
+    if (!input.mesh.valid() || input.mesh.owner_token_ != owner_token_ || input.mesh.generation_ != 1U ||
+        input.mesh.index_ >= meshes_.size()) {
+        set_error(RendererError::invalid_handle, "FrameInput contains an invalid, stale, or wrong-renderer mesh");
+        return false;
+    }
+    if (!input.texture.valid() || input.texture.owner_token_ != owner_token_ || input.texture.generation_ != 1U ||
+        input.texture.index_ >= textures_.size()) {
+        set_error(RendererError::invalid_handle, "FrameInput contains an invalid, stale, or wrong-renderer texture");
+        return false;
+    }
+    const auto& mesh = meshes_[input.mesh.index_];
+    const auto& texture = textures_[input.texture.index_];
+    VkDescriptorImageInfo texture_info{};
+    texture_info.sampler = texture.image.sampler;
+    texture_info.imageView = texture.image.view;
+    texture_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    auto texture_write = vk_structure<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+    texture_write.dstSet = frame.descriptor_set;
+    texture_write.dstBinding = 1U;
+    texture_write.descriptorCount = 1U;
+    texture_write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    texture_write.pImageInfo = &texture_info;
+    device_table_.vkUpdateDescriptorSets(device_, 1U, &texture_write, 0U, nullptr);
     auto begin_info = vk_structure<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (device_table_.vkBeginCommandBuffer(frame.command_buffer, &begin_info) != VK_SUCCESS) {
@@ -1533,11 +1880,12 @@ auto Renderer::Impl::record_frame(FrameContext& frame, SwapchainImage& image, co
     device_table_.vkCmdSetViewport(frame.command_buffer, 0U, 1U, &viewport);
     device_table_.vkCmdSetScissor(frame.command_buffer, 0U, 1U, &scissor);
     constexpr VkDeviceSize vertex_offset = 0U;
-    device_table_.vkCmdBindVertexBuffers(frame.command_buffer, 0U, 1U, &cube_buffer_.handle, &vertex_offset);
-    device_table_.vkCmdBindIndexBuffer(frame.command_buffer, cube_buffer_.handle, index_offset_, VK_INDEX_TYPE_UINT32);
+    device_table_.vkCmdBindVertexBuffers(frame.command_buffer, 0U, 1U, &mesh.buffer.handle, &vertex_offset);
+    device_table_.vkCmdBindIndexBuffer(frame.command_buffer, mesh.buffer.handle, mesh.index_offset,
+                                       VK_INDEX_TYPE_UINT32);
     device_table_.vkCmdBindDescriptorSets(frame.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0U,
                                           1U, &frame.descriptor_set, 0U, nullptr);
-    device_table_.vkCmdDrawIndexed(frame.command_buffer, cube_index_count, 1U, 0U, 0, 0U);
+    device_table_.vkCmdDrawIndexed(frame.command_buffer, mesh.index_count, 1U, 0U, 0, 0U);
     device_table_.vkCmdEndRendering(frame.command_buffer);
 
     auto colour_to_present = vk_structure<VkImageMemoryBarrier2>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2);
@@ -1650,7 +1998,7 @@ auto Renderer::Impl::render(const FrameInput& input) noexcept -> FrameResult {
         return {.disposition = FrameDisposition::fatal_error, .error = error_};
     }
     if (device_table_.vkResetCommandPool(device_, frame.command_pool, 0U) != VK_SUCCESS ||
-        !update_camera(frame, input.camera) || !record_frame(frame, image, image_index) ||
+        !update_camera(frame, input.camera) || !record_frame(frame, image, image_index, input) ||
         device_table_.vkResetFences(device_, 1U, &frame.fence) != VK_SUCCESS) {
         fatal_ = true;
         return {.disposition = FrameDisposition::fatal_error, .error = error_};
@@ -1740,6 +2088,14 @@ void Renderer::Impl::shutdown() noexcept {
             device_table_.vkDestroyPipeline(device_, pipeline_, nullptr);
             pipeline_ = VK_NULL_HANDLE;
         }
+        for (auto& texture : textures_) {
+            destroy_texture_image(texture.image);
+        }
+        textures_.clear();
+        for (auto& mesh : meshes_) {
+            destroy_buffer(mesh.buffer);
+        }
+        meshes_.clear();
         destroy_buffer(cube_buffer_);
         for (auto& frame : frames_) {
             destroy_buffer(frame.camera_buffer);
@@ -1807,6 +2163,22 @@ auto Renderer::render(const FrameInput& input) noexcept -> FrameResult {
     return implementation_->render(input);
 }
 
+auto Renderer::upload_mesh(const assets::AssetId& id, const assets::Sha256Digest& digest,
+                           const assets::MeshAsset& mesh) -> GpuUploadResult<GpuMeshHandle> {
+    if (implementation_ == nullptr) {
+        return {.error = RendererError::internal_failure, .message = "Renderer is unavailable"};
+    }
+    return implementation_->upload_mesh(id, digest, mesh);
+}
+
+auto Renderer::upload_texture(const assets::AssetId& id, const assets::Sha256Digest& digest,
+                              const assets::TextureAsset& texture) -> GpuUploadResult<GpuTextureHandle> {
+    if (implementation_ == nullptr) {
+        return {.error = RendererError::internal_failure, .message = "Renderer is unavailable"};
+    }
+    return implementation_->upload_texture(id, digest, texture);
+}
+
 auto Renderer::statistics() const noexcept -> RendererStatistics {
     return implementation_ == nullptr ? RendererStatistics{} : implementation_->statistics();
 }
@@ -1827,7 +2199,7 @@ void Renderer::shutdown() noexcept {
 
 auto create_renderer(RendererCreateInfo create_info) -> RendererCreateResult {
     try {
-        auto implementation = std::make_unique<Renderer::Impl>(std::move(create_info));
+        auto implementation = std::make_unique<Renderer::Impl>(create_info);
         const auto error = implementation->initialize();
         if (error != RendererError::none) {
             return {.error = error, .message = std::string{implementation->last_error()}};

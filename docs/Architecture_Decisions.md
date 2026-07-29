@@ -19,6 +19,7 @@ context.
 | ADR-0010 | Memory, logging, and diagnostics contracts | Accepted |
 | ADR-0011 | ECS foundation contracts | Accepted |
 | ADR-0012 | Vulkan renderer foundation | Accepted |
+| ADR-0013 | Asset identity, cooked content, and runtime resource boundaries | Accepted |
 
 The audit's “Locked Architecture Decisions” section is binding unless a later
 accepted ADR explicitly supersedes a decision.

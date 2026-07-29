@@ -31,11 +31,12 @@ include(CTest)
 
 add_subdirectory(core-engine)
 add_subdirectory(arpg-gameplay)
-add_subdirectory(apps)
 
 if(ARPG_BUILD_TOOLS)
     add_subdirectory(dev-tools)
 endif()
+
+add_subdirectory(apps)
 
 if(BUILD_TESTING AND ARPG_BUILD_TESTS)
     add_subdirectory(tests)

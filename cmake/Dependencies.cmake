@@ -76,6 +76,20 @@ function(arpg_configure_dependencies)
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
         SYSTEM
     )
+    FetchContent_Declare(
+        cgltf
+        URL https://github.com/jkuhlmann/cgltf/archive/360db1a95480fe102ae9c69b27c5d101167ff5ba.tar.gz
+        URL_HASH SHA256=445d135cf793232ae6a585ca1404e4ff28d4f4dbca070689034fe780370ac84a
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        SYSTEM
+    )
+    FetchContent_Declare(
+        lodepng
+        URL https://github.com/lvandeve/lodepng/archive/ed6fe5825c6a4fbb7f58ab35a4231c7543cd452a.tar.gz
+        URL_HASH SHA256=c2459a3f9145258f901d262576f7a56ca08087d3b3efeee3ae033c0952120803
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        SYSTEM
+    )
 
     FetchContent_MakeAvailable(catch2)
 
@@ -118,5 +132,35 @@ function(arpg_configure_dependencies)
         add_library(imgui::imgui ALIAS arpg_imgui)
         target_include_directories(arpg_imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}")
         set_target_properties(arpg_imgui PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    endif()
+
+    if(ARPG_BUILD_TOOLS)
+        FetchContent_GetProperties(cgltf)
+        if(NOT cgltf_POPULATED)
+            FetchContent_Populate(cgltf)
+        endif()
+        add_library(arpg_cgltf STATIC "${CMAKE_SOURCE_DIR}/cmake/third_party/cgltf_implementation.cpp")
+        add_library(cgltf::cgltf ALIAS arpg_cgltf)
+        target_include_directories(arpg_cgltf SYSTEM PUBLIC "${cgltf_SOURCE_DIR}")
+        set_target_properties(
+            arpg_cgltf
+            PROPERTIES
+                CXX_STANDARD 20
+                CXX_STANDARD_REQUIRED ON
+                CXX_EXTENSIONS OFF)
+
+        FetchContent_GetProperties(lodepng)
+        if(NOT lodepng_POPULATED)
+            FetchContent_Populate(lodepng)
+        endif()
+        add_library(arpg_lodepng STATIC "${lodepng_SOURCE_DIR}/lodepng.cpp")
+        add_library(lodepng::lodepng ALIAS arpg_lodepng)
+        target_include_directories(arpg_lodepng SYSTEM PUBLIC "${lodepng_SOURCE_DIR}")
+        set_target_properties(
+            arpg_lodepng
+            PROPERTIES
+                CXX_STANDARD 20
+                CXX_STANDARD_REQUIRED ON
+                CXX_EXTENSIONS OFF)
     endif()
 endfunction()
