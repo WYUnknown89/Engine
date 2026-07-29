@@ -20,7 +20,7 @@ extern char** environ;
 namespace arpg::tools::detail {
 namespace {
 
-constexpr std::size_t max_process_output_bytes = 1024U * 1024U;
+constexpr std::size_t max_process_output_bytes = std::size_t{1024U} * 1024U;
 
 void append_bounded_output(ProcessResult& result, const char* data, const std::size_t size,
                            bool& output_limit_exceeded) {
