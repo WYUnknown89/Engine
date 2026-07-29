@@ -5,6 +5,7 @@
 #include "arpg/platform/vulkan_surface_capability.hpp"
 #include "detail/dedicated_gpu_allocator.hpp"
 #include "detail/renderer_policy.hpp"
+#include "detail/shader_loader.hpp"
 #if defined(ARPG_ENABLE_RENDERER_TEST_HOOKS)
 #include "detail/renderer_test_hooks.hpp"
 #endif
@@ -1404,6 +1405,15 @@ auto Renderer::Impl::upload_texture(const assets::AssetId& id, const assets::Sha
 }
 
 auto Renderer::Impl::create_pipeline(const PipelineFormats formats, VkPipeline& output) -> bool {
+    const auto vertex_validation = detail::validate_spirv_words(vertex_shader_, assets::max_spirv_bytes_m5);
+    const auto fragment_validation = detail::validate_spirv_words(fragment_shader_, assets::max_spirv_bytes_m5);
+    if (vertex_validation != detail::SpirvLoadError::none || fragment_validation != detail::SpirvLoadError::none) {
+        set_error(RendererError::shader_failure,
+                  detail::spirv_load_error_message(
+                      vertex_validation != detail::SpirvLoadError::none ? vertex_validation : fragment_validation));
+        return false;
+    }
+
     VkShaderModule vertex_module = VK_NULL_HANDLE;
     VkShaderModule fragment_module = VK_NULL_HANDLE;
     auto vertex_info = vk_structure<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
@@ -2200,6 +2210,11 @@ void Renderer::shutdown() noexcept {
 }
 
 auto create_renderer(RendererCreateInfo create_info) -> RendererCreateResult {
+    const auto maximum_shader_words = assets::max_spirv_bytes_m5 / sizeof(std::uint32_t);
+    if (create_info.shaders.vertex.size() > maximum_shader_words ||
+        create_info.shaders.fragment.size() > maximum_shader_words) {
+        return {.error = RendererError::shader_failure, .message = "SPIR-V exceeds the M5 runtime size limit"};
+    }
     try {
         auto implementation = std::make_unique<Renderer::Impl>(create_info);
         const auto error = implementation->initialize();

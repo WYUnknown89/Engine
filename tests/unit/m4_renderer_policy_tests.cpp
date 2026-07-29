@@ -406,6 +406,28 @@ TEST_CASE("M4 SPIR-V loader rejects malformed input without a Vulkan driver", "[
             arpg::renderer::detail::SpirvLoadError::invalid_magic);
 
     constexpr std::uint32_t valid_magic = 0x07230203U;
+    const std::array magic_only{valid_magic};
+    REQUIRE(arpg::renderer::detail::validate_spirv_words(magic_only) ==
+            arpg::renderer::detail::SpirvLoadError::invalid_header);
+    std::string magic_only_bytes(sizeof(valid_magic), '\0');
+    std::memcpy(magic_only_bytes.data(), &valid_magic, sizeof(valid_magic));
+    std::istringstream magic_only_stream{magic_only_bytes};
+    REQUIRE(arpg::renderer::detail::load_spirv_stream(magic_only_stream, sizeof(valid_magic)).error ==
+            arpg::renderer::detail::SpirvLoadError::invalid_header);
+
+    constexpr std::array header_only{valid_magic, 0x00010600U, 0U, 1U, 0U};
+    REQUIRE(arpg::renderer::detail::validate_spirv_words(header_only) ==
+            arpg::renderer::detail::SpirvLoadError::invalid_instruction_stream);
+    constexpr std::array zero_word_count{valid_magic, 0x00010600U, 0U, 1U, 0U, 0U};
+    REQUIRE(arpg::renderer::detail::validate_spirv_words(zero_word_count) ==
+            arpg::renderer::detail::SpirvLoadError::invalid_instruction_stream);
+    constexpr std::array truncated_instruction{valid_magic, 0x00010600U, 0U, 1U, 0U, 0x00020000U};
+    REQUIRE(arpg::renderer::detail::validate_spirv_words(truncated_instruction) ==
+            arpg::renderer::detail::SpirvLoadError::invalid_instruction_stream);
+    constexpr std::array structurally_framed{valid_magic, 0x00010600U, 0U, 1U, 0U, 0x00010000U};
+    REQUIRE(arpg::renderer::detail::validate_spirv_words(structurally_framed) ==
+            arpg::renderer::detail::SpirvLoadError::none);
+
     std::string truncated_bytes(sizeof(valid_magic), '\0');
     std::memcpy(truncated_bytes.data(), &valid_magic, sizeof(valid_magic));
     std::istringstream truncated_stream{truncated_bytes};

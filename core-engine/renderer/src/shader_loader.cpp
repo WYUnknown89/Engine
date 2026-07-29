@@ -5,6 +5,41 @@
 
 namespace arpg::renderer::detail {
 
+auto validate_spirv_words(const std::span<const std::uint32_t> words,
+                          const std::uint64_t maximum_bytes) noexcept -> SpirvLoadError {
+    constexpr std::uint32_t spirv_magic = 0x07230203U;
+    constexpr std::size_t header_word_count = 5U;
+    constexpr std::uint32_t minimum_version = 0x00010000U;
+    constexpr std::uint32_t maximum_version = 0x00010600U;
+
+    if (words.empty()) {
+        return SpirvLoadError::empty_file;
+    }
+    if (words.size() > maximum_bytes / sizeof(std::uint32_t)) {
+        return SpirvLoadError::oversized;
+    }
+    if (words.front() != spirv_magic) {
+        return SpirvLoadError::invalid_magic;
+    }
+    if (words.size() < header_word_count || words[1U] < minimum_version || words[1U] > maximum_version ||
+        (words[1U] & 0xFF0000FFU) != 0U || words[3U] == 0U || words[4U] != 0U) {
+        return SpirvLoadError::invalid_header;
+    }
+    if (words.size() == header_word_count) {
+        return SpirvLoadError::invalid_instruction_stream;
+    }
+
+    std::size_t offset = header_word_count;
+    while (offset < words.size()) {
+        const auto word_count = static_cast<std::size_t>(words[offset] >> 16U);
+        if (word_count == 0U || word_count > words.size() - offset) {
+            return SpirvLoadError::invalid_instruction_stream;
+        }
+        offset += word_count;
+    }
+    return SpirvLoadError::none;
+}
+
 auto load_spirv_stream(std::istream& stream, const std::uint64_t declared_bytes) -> SpirvLoadResult {
     if (declared_bytes == 0U) {
         return {.error = SpirvLoadError::empty_file};
@@ -23,8 +58,9 @@ auto load_spirv_stream(std::istream& stream, const std::uint64_t declared_bytes)
     if (stream.gcount() != static_cast<std::streamsize>(declared_bytes) || !stream) {
         return {.error = SpirvLoadError::truncated};
     }
-    if (result.words.front() != 0x07230203U) {
-        return {.error = SpirvLoadError::invalid_magic};
+    const auto validation_error = validate_spirv_words(result.words);
+    if (validation_error != SpirvLoadError::none) {
+        return {.error = validation_error};
     }
     return result;
 }
@@ -58,6 +94,10 @@ auto spirv_load_error_message(const SpirvLoadError error) noexcept -> std::strin
         return "SPIR-V file read was truncated";
     case SpirvLoadError::invalid_magic:
         return "SPIR-V file has invalid magic";
+    case SpirvLoadError::invalid_header:
+        return "SPIR-V module header is invalid or truncated";
+    case SpirvLoadError::invalid_instruction_stream:
+        return "SPIR-V instruction stream is empty or malformed";
     }
     return "Unknown SPIR-V load failure";
 }
