@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -36,9 +37,9 @@ namespace {
     case assets::AssetType::shader:
         return "arpg.shader.glslc.v1";
     case assets::AssetType::mesh:
-        return "arpg.mesh.cgltf.v1.15.v1";
+        return "arpg.mesh.cgltf.360db1a95480fe102ae9c69b27c5d101167ff5ba.v1";
     case assets::AssetType::texture:
-        return "arpg.texture.lodepng.ed6fe582.v1";
+        return "arpg.texture.lodepng.ed6fe5825c6a4fbb7f58ab35a4231c7543cd452a.v1";
     case assets::AssetType::map:
         return "arpg.map.amap.v1";
     case assets::AssetType::ui_layout:
@@ -79,8 +80,9 @@ void append_text(std::vector<std::byte>& bytes, const std::string_view text) {
 #endif
 }
 
-[[nodiscard]] auto make_cook_key(const detail::SourceEntry& entry,
-                                 const std::string_view shader_identity) -> assets::Sha256Digest {
+[[nodiscard]] auto make_cook_key(const detail::SourceEntry& entry, const std::string_view shader_identity,
+                                 const std::vector<std::pair<assets::AssetId, assets::Sha256Digest>>& dependencies)
+    -> assets::Sha256Digest {
     std::vector<std::byte> bytes;
     const auto importer = importer_identity(entry.metadata.type);
     bytes.reserve(128U + entry.canonical_metadata.size() + entry.source_bytes.size() + shader_identity.size());
@@ -96,7 +98,13 @@ void append_text(std::vector<std::byte>& bytes, const std::string_view text) {
     append_text(bytes, entry.canonical_metadata);
     append_u64(bytes, entry.source_bytes.size());
     bytes.insert(bytes.end(), entry.source_bytes.begin(), entry.source_bytes.end());
-    append_u32(bytes, 0U);
+    append_u32(bytes, static_cast<std::uint32_t>(dependencies.size()));
+    for (const auto& [id, digest] : dependencies) {
+        bytes.insert(bytes.end(), reinterpret_cast<const std::byte*>(id.bytes.data()),
+                     reinterpret_cast<const std::byte*>(id.bytes.data() + id.bytes.size()));
+        bytes.insert(bytes.end(), reinterpret_cast<const std::byte*>(digest.bytes.data()),
+                     reinterpret_cast<const std::byte*>(digest.bytes.data() + digest.bytes.size()));
+    }
     if (entry.metadata.type == assets::AssetType::shader) {
         append_u64(bytes, shader_identity.size());
         append_text(bytes, shader_identity);
@@ -147,7 +155,8 @@ struct PreparedCook {
     std::vector<std::pair<std::string, std::vector<std::byte>>> artifacts{};
 };
 
-[[nodiscard]] auto prepare(const std::filesystem::path& source_root) -> assets::AssetResult<PreparedCook> {
+[[nodiscard]] auto prepare(const std::filesystem::path& source_root,
+                           const std::filesystem::path* compiled_root) -> assets::AssetResult<PreparedCook> {
     const auto discovered = detail::discover(source_root);
     if (!discovered) {
         return assets::AssetResult<PreparedCook>::failure(discovered.error().code, discovered.error().message);
@@ -164,43 +173,119 @@ struct PreparedCook {
     try {
         PreparedCook prepared;
         prepared.summary.discovered = discovered.value().size();
-        prepared.records.reserve(discovered.value().size());
+        const auto& entries = discovered.value();
+        prepared.records.reserve(entries.size());
         prepared.artifacts.reserve(discovered.value().size());
-        for (const auto& entry : discovered.value()) {
-            auto imported = detail::import_source(entry, shader_identity);
-            if (!imported) {
-                return assets::AssetResult<PreparedCook>::failure(
-                    imported.error().code, std::string{entry.alias.string()} + ": " + imported.error().message);
+        std::map<assets::AssetId, assets::CatalogRecord> completed;
+        std::vector<bool> processed(entries.size(), false);
+        while (prepared.records.size() < entries.size()) {
+            bool progressed = false;
+            for (std::size_t entry_index = 0U; entry_index < entries.size(); ++entry_index) {
+                if (processed[entry_index]) {
+                    continue;
+                }
+                const auto& entry = entries[entry_index];
+                const auto dependencies_ready =
+                    std::all_of(entry.metadata.dependencies.begin(), entry.metadata.dependencies.end(),
+                                [&](const assets::AssetId& dependency) { return completed.contains(dependency); });
+                if (!dependencies_ready) {
+                    continue;
+                }
+                std::vector<std::pair<assets::AssetId, assets::Sha256Digest>> dependency_digests;
+                dependency_digests.reserve(entry.metadata.dependencies.size());
+                for (const auto& dependency : entry.metadata.dependencies) {
+                    dependency_digests.emplace_back(dependency, completed.at(dependency).body_digest);
+                }
+                const auto cook_key = make_cook_key(entry, shader_identity, dependency_digests);
+                const auto locator = assets::artifact_locator(entry.metadata.id, cook_key);
+                const auto schema = payload_schema(entry.metadata.type);
+                if (compiled_root != nullptr) {
+                    std::error_code error;
+                    const auto destination = *compiled_root / std::filesystem::path{locator};
+                    const auto exists = std::filesystem::exists(destination, error);
+                    if (error) {
+                        return assets::AssetResult<PreparedCook>::failure(assets::AssetErrorCode::io_failure,
+                                                                          "cannot inspect an incremental artifact");
+                    }
+                    if (exists) {
+                        assets::DirectoryAssetStore store{*compiled_root};
+                        const auto existing = store.read(locator);
+                        if (!existing) {
+                            return assets::AssetResult<PreparedCook>::failure(existing.error().code,
+                                                                              existing.error().message);
+                        }
+                        const auto artifact = assets::deserialize_artifact(existing.value());
+                        if (!artifact || artifact.value().id != entry.metadata.id ||
+                            artifact.value().type != entry.metadata.type ||
+                            artifact.value().payload_schema_version != schema ||
+                            artifact.value().cook_key != cook_key ||
+                            artifact.value().dependencies != entry.metadata.dependencies) {
+                            return assets::AssetResult<PreparedCook>::failure(
+                                assets::AssetErrorCode::stale_artifact,
+                                "immutable incremental artifact is corrupt or does not match its locator");
+                        }
+                        assets::CatalogRecord record{
+                            .id = entry.metadata.id,
+                            .type = entry.metadata.type,
+                            .payload_schema_version = schema,
+                            .cook_key = cook_key,
+                            .body_digest = artifact.value().body_digest,
+                            .dependencies = entry.metadata.dependencies,
+                            .alias = entry.alias,
+                            .locator = locator,
+                        };
+                        completed.emplace(record.id, record);
+                        prepared.records.push_back(std::move(record));
+                        ++prepared.summary.reused;
+                        processed[entry_index] = true;
+                        progressed = true;
+                        continue;
+                    }
+                }
+                auto imported = detail::import_source(entry, shader_identity);
+                if (!imported) {
+                    return assets::AssetResult<PreparedCook>::failure(
+                        imported.error().code, std::string{entry.alias.string()} + ": " + imported.error().message);
+                }
+                ++prepared.summary.imported;
+                assets::Artifact artifact{
+                    .id = entry.metadata.id,
+                    .type = entry.metadata.type,
+                    .payload_schema_version = schema,
+                    .cook_key = cook_key,
+                    .dependencies = entry.metadata.dependencies,
+                    .asset = std::move(imported).value(),
+                };
+                auto serialized = assets::serialize_artifact(artifact);
+                if (!serialized) {
+                    return assets::AssetResult<PreparedCook>::failure(serialized.error().code,
+                                                                      serialized.error().message);
+                }
+                const auto validated = assets::deserialize_artifact(serialized.value());
+                if (!validated) {
+                    return assets::AssetResult<PreparedCook>::failure(validated.error().code,
+                                                                      validated.error().message);
+                }
+                assets::CatalogRecord record{
+                    .id = artifact.id,
+                    .type = artifact.type,
+                    .payload_schema_version = artifact.payload_schema_version,
+                    .cook_key = artifact.cook_key,
+                    .body_digest = validated.value().body_digest,
+                    .dependencies = artifact.dependencies,
+                    .alias = entry.alias,
+                    .locator = locator,
+                };
+                completed.emplace(record.id, record);
+                prepared.records.push_back(std::move(record));
+                prepared.artifacts.emplace_back(locator, std::move(serialized).value());
+                processed[entry_index] = true;
+                progressed = true;
             }
-            ++prepared.summary.imported;
-            assets::Artifact artifact{
-                .id = entry.metadata.id,
-                .type = entry.metadata.type,
-                .payload_schema_version = payload_schema(entry.metadata.type),
-                .cook_key = make_cook_key(entry, shader_identity),
-                .dependencies = {},
-                .asset = std::move(imported).value(),
-            };
-            auto serialized = assets::serialize_artifact(artifact);
-            if (!serialized) {
-                return assets::AssetResult<PreparedCook>::failure(serialized.error().code, serialized.error().message);
+            if (!progressed) {
+                return assets::AssetResult<PreparedCook>::failure(assets::AssetErrorCode::cyclic_dependency,
+                                                                  "source dependency ordering made no progress");
             }
-            const auto validated = assets::deserialize_artifact(serialized.value());
-            if (!validated) {
-                return assets::AssetResult<PreparedCook>::failure(validated.error().code, validated.error().message);
-            }
-            const auto locator = assets::artifact_locator(artifact.id, artifact.cook_key);
-            prepared.records.push_back({
-                .id = artifact.id,
-                .type = artifact.type,
-                .payload_schema_version = artifact.payload_schema_version,
-                .cook_key = artifact.cook_key,
-                .body_digest = validated.value().body_digest,
-                .dependencies = artifact.dependencies,
-                .alias = entry.alias,
-                .locator = locator,
-            });
-            prepared.artifacts.emplace_back(locator, std::move(serialized).value());
         }
         const auto catalog = assets::AssetCatalog::create(prepared.records);
         if (!catalog) {
@@ -225,7 +310,7 @@ struct PreparedCook {
 } // namespace
 
 auto validate_assets(const std::filesystem::path& source_root) -> assets::AssetResult<AssetToolSummary> {
-    const auto prepared = prepare(source_root);
+    const auto prepared = prepare(source_root, nullptr);
     if (!prepared) {
         return assets::AssetResult<AssetToolSummary>::failure(prepared.error().code, prepared.error().message);
     }
@@ -235,13 +320,7 @@ auto validate_assets(const std::filesystem::path& source_root) -> assets::AssetR
 // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 auto cook_assets(const std::filesystem::path& source_root,
                  const std::filesystem::path& compiled_root) -> assets::AssetResult<AssetToolSummary> {
-    auto prepared_result = prepare(source_root);
-    if (!prepared_result) {
-        return assets::AssetResult<AssetToolSummary>::failure(prepared_result.error().code,
-                                                              prepared_result.error().message);
-    }
     try {
-        auto prepared = std::move(prepared_result).value();
         std::error_code error;
         const auto compiled_status = std::filesystem::symlink_status(compiled_root, error);
         if (!error && std::filesystem::is_symlink(compiled_status)) {
@@ -254,6 +333,12 @@ auto cook_assets(const std::filesystem::path& source_root,
             return assets::AssetResult<AssetToolSummary>::failure(assets::AssetErrorCode::io_failure,
                                                                   "cannot create compiled root");
         }
+        auto prepared_result = prepare(source_root, &compiled_root);
+        if (!prepared_result) {
+            return assets::AssetResult<AssetToolSummary>::failure(prepared_result.error().code,
+                                                                  prepared_result.error().message);
+        }
+        auto prepared = std::move(prepared_result).value();
         for (const auto& [locator, bytes] : prepared.artifacts) {
             const auto destination = compiled_root / std::filesystem::path{locator};
             std::filesystem::create_directories(destination.parent_path(), error);
@@ -268,8 +353,9 @@ auto cook_assets(const std::filesystem::path& source_root,
                         assets::AssetErrorCode::stale_artifact,
                         "immutable artifact locator exists with different or invalid bytes");
                 }
-                ++prepared.summary.reused;
-                continue;
+                return assets::AssetResult<AssetToolSummary>::failure(
+                    assets::AssetErrorCode::internal_failure,
+                    "new artifact unexpectedly became resident before publication");
             }
             const auto temporary = destination.string() + ".tmp." + std::to_string(process_id());
             const auto written = write_exact(temporary, bytes);

@@ -13,9 +13,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -99,6 +101,7 @@ TEST_CASE("M5 all five source types cook, catalog, and load as typed CPU assets"
 
     const auto second_cook = arpg::tools::cook_assets(fixture.source, fixture.compiled);
     REQUIRE(second_cook);
+    CHECK(second_cook.value().imported == 0U);
     CHECK(second_cook.value().written == 0U);
     CHECK(second_cook.value().reused == 5U);
     const auto second_catalog = arpg::tools::inspect_catalog(fixture.compiled);
@@ -260,4 +263,255 @@ TEST_CASE("M5 discovery rejects case collisions and orphan metadata deterministi
     result = arpg::tools::validate_assets(fixture.source);
     CHECK_FALSE(result);
     CHECK(result.error().code == arpg::assets::AssetErrorCode::invalid_metadata);
+}
+
+TEST_CASE("M5 dependency metadata rejects invalid graphs and propagates incremental cook keys",
+          "[integration][m5][assets]") {
+    constexpr std::string_view texture_id{"33333333-3333-4333-8333-333333333333"};
+    constexpr std::string_view map_id{"44444444-4444-4444-8444-444444444444"};
+    constexpr std::string_view ui_id{"55555555-5555-4555-8555-555555555555"};
+
+    SECTION("missing, self, and cyclic source edges fail before importing") {
+        arpg::tests::m5::FixtureTree fixture;
+        fixture.populate_all_types();
+        arpg::tests::m5::write_text(
+            fixture.source / "proof.uilayout.assetmeta",
+            arpg::tests::m5::metadata(ui_id, "ui_layout", "dependencies=66666666-6666-4666-8666-666666666666\n"));
+        auto result = arpg::tools::validate_assets(fixture.source);
+        CHECK_FALSE(result);
+        CHECK(result.error().code == arpg::assets::AssetErrorCode::missing_dependency);
+
+        arpg::tests::m5::write_text(
+            fixture.source / "proof.uilayout.assetmeta",
+            arpg::tests::m5::metadata(ui_id, "ui_layout", "dependencies=55555555-5555-4555-8555-555555555555\n"));
+        result = arpg::tools::validate_assets(fixture.source);
+        CHECK_FALSE(result);
+        CHECK(result.error().code == arpg::assets::AssetErrorCode::self_dependency);
+
+        arpg::tests::m5::write_text(
+            fixture.source / "proof.uilayout.assetmeta",
+            arpg::tests::m5::metadata(ui_id, "ui_layout", "dependencies=44444444-4444-4444-8444-444444444444\n"));
+        arpg::tests::m5::write_text(
+            fixture.source / "proof.amap.assetmeta",
+            arpg::tests::m5::metadata(map_id, "map", "dependencies=55555555-5555-4555-8555-555555555555\n"));
+        result = arpg::tools::validate_assets(fixture.source);
+        CHECK_FALSE(result);
+        CHECK(result.error().code == arpg::assets::AssetErrorCode::cyclic_dependency);
+    }
+
+    SECTION("a dependency body change recooks the direct dependent and reuses unrelated artifacts") {
+        arpg::tests::m5::FixtureTree fixture;
+        fixture.populate_all_types();
+        arpg::tests::m5::write_text(
+            fixture.source / "proof.uilayout.assetmeta",
+            arpg::tests::m5::metadata(ui_id, "ui_layout", "dependencies=33333333-3333-4333-8333-333333333333\n"));
+        const auto first = arpg::tools::cook_assets(fixture.source, fixture.compiled);
+        REQUIRE(first);
+        CHECK(first.value().imported == 5U);
+        CHECK(first.value().written == 5U);
+        auto store = arpg::assets::DirectoryAssetStore{fixture.compiled};
+        const auto before = arpg::assets::read_catalog(store);
+        REQUIRE(before);
+
+        const std::array<unsigned char, 4U> changed_pixel{90U, 80U, 70U, 255U};
+        REQUIRE(lodepng_encode32_file((fixture.source / "proof.png").string().c_str(), changed_pixel.data(), 1U, 1U) ==
+                0U);
+        const auto incremental = arpg::tools::cook_assets(fixture.source, fixture.compiled);
+        REQUIRE(incremental);
+        CHECK(incremental.value().imported == 2U);
+        CHECK(incremental.value().written == 2U);
+        CHECK(incremental.value().reused == 3U);
+        const auto after = arpg::assets::read_catalog(store);
+        REQUIRE(after);
+
+        const auto parsed_texture = arpg::assets::parse_asset_id(texture_id).value();
+        const auto parsed_ui = arpg::assets::parse_asset_id(ui_id).value();
+        CHECK(before.value().find(parsed_texture)->locator != after.value().find(parsed_texture)->locator);
+        CHECK(before.value().find(parsed_ui)->locator != after.value().find(parsed_ui)->locator);
+        CHECK(after.value().find(parsed_ui)->dependencies == std::vector{parsed_texture});
+    }
+}
+
+TEST_CASE("M5 importer contracts reject malformed GLB PNG AMAP and opaque UI sources", "[unit][m5][assets]") {
+    arpg::tests::m5::FixtureTree fixture;
+    fixture.populate_all_types();
+
+    SECTION("GLB") {
+        arpg::tests::m5::write_text(fixture.source / "proof.glb", "not a GLB");
+        const auto result = arpg::tools::validate_assets(fixture.source);
+        CHECK_FALSE(result);
+        CHECK(result.error().code == arpg::assets::AssetErrorCode::importer_failure);
+    }
+    SECTION("PNG") {
+        arpg::tests::m5::write_text(fixture.source / "proof.png", "not a PNG");
+        const auto result = arpg::tools::validate_assets(fixture.source);
+        CHECK_FALSE(result);
+        CHECK(result.error().code == arpg::assets::AssetErrorCode::importer_failure);
+    }
+    SECTION("AMAP") {
+        auto bytes = arpg::tests::m5::read_bytes(fixture.source / "proof.amap");
+        bytes.back() ^= std::byte{1U};
+        arpg::tests::m5::write_bytes(fixture.source / "proof.amap", bytes);
+        const auto result = arpg::tools::validate_assets(fixture.source);
+        CHECK_FALSE(result);
+        CHECK(result.error().code == arpg::assets::AssetErrorCode::importer_failure);
+    }
+    SECTION("UI layout") {
+        arpg::tests::m5::write_text(fixture.source / "proof.uilayout",
+                                    "ARPG_UI_LAYOUT_OPAQUE 1\ntrailing whitespace \n");
+        const auto result = arpg::tools::validate_assets(fixture.source);
+        CHECK_FALSE(result);
+        CHECK(result.error().code == arpg::assets::AssetErrorCode::importer_failure);
+    }
+}
+
+TEST_CASE("M5 metadata initialization is exclusive and creates a usable persistent UUID sidecar",
+          "[integration][m5][assets]") {
+    arpg::tests::m5::FixtureTree fixture;
+    arpg::tests::m5::write_text(fixture.source / "proof.uilayout", "ARPG_UI_LAYOUT_OPAQUE 1\nproof\n");
+    const auto initialized = arpg::tools::initialize_asset_metadata(fixture.source / "proof.uilayout");
+    REQUIRE(initialized);
+    CHECK(std::filesystem::is_regular_file(fixture.source / "proof.uilayout.assetmeta"));
+    CHECK_FALSE(arpg::tools::initialize_asset_metadata(fixture.source / "proof.uilayout"));
+    const auto validation = arpg::tools::validate_assets(fixture.source);
+    REQUIRE(validation);
+    CHECK(validation.value().discovered == 1U);
+    CHECK(validation.value().imported == 1U);
+}
+
+TEST_CASE("M5 catalog publication failure preserves the prior catalog", "[integration][m5][assets]") {
+#if defined(_WIN32)
+    SUCCEED("Windows catalog replacement is covered by MoveFileExW and Windows CI smoke");
+#else
+    arpg::tests::m5::FixtureTree fixture;
+    fixture.populate_all_types();
+    REQUIRE(arpg::tools::cook_assets(fixture.source, fixture.compiled));
+    const auto catalog_path = fixture.compiled / "catalog.arpgcat";
+    const auto original = arpg::tests::m5::read_bytes(catalog_path);
+
+    struct PermissionRestore {
+        std::filesystem::path path;
+        ~PermissionRestore() {
+            std::error_code ignored;
+            std::filesystem::permissions(path, std::filesystem::perms::owner_all, std::filesystem::perm_options::add,
+                                         ignored);
+        }
+    } restore{fixture.compiled};
+    std::error_code error;
+    std::filesystem::permissions(fixture.compiled,
+                                 std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec,
+                                 std::filesystem::perm_options::replace, error);
+    REQUIRE_FALSE(error);
+    const auto failed = arpg::tools::cook_assets(fixture.source, fixture.compiled);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().code == arpg::assets::AssetErrorCode::io_failure);
+    CHECK(arpg::tests::m5::read_bytes(catalog_path) == original);
+#endif
+}
+
+TEST_CASE("M5 shader compiler and validator failures remain distinct and actionable", "[unit][m5][assets]") {
+    arpg::tests::m5::FixtureTree fixture;
+    fixture.populate_all_types();
+
+    SECTION("compiler") {
+        arpg::tests::m5::write_text(fixture.source / "proof.vert.glsl",
+                                    "#version 450\nthis is deliberately invalid GLSL\n");
+        const auto result = arpg::tools::validate_assets(fixture.source);
+        CHECK_FALSE(result);
+        CHECK(result.error().code == arpg::assets::AssetErrorCode::shader_compiler_failure);
+        CHECK_FALSE(result.error().message.empty());
+    }
+
+    SECTION("validator") {
+#if defined(_WIN32)
+        SUCCEED("Windows process execution and validator diagnostics are exercised by Windows CI asset cooking");
+#else
+        const auto fake_tools = fixture.root / "fake-tools";
+        std::filesystem::create_directories(fake_tools);
+        arpg::tests::m5::write_text(fake_tools / "glslc",
+                                    "#!/bin/sh\n"
+                                    "if [ \"$1\" = \"--version\" ]; then echo fake-glslc; exit 0; fi\n"
+                                    "output=\n"
+                                    "while [ \"$#\" -gt 0 ]; do\n"
+                                    "  if [ \"$1\" = \"-o\" ]; then shift; output=$1; fi\n"
+                                    "  shift\n"
+                                    "done\n"
+                                    "printf '\\003\\002#\\007' > \"$output\"\n");
+        arpg::tests::m5::write_text(fake_tools / "spirv-val",
+                                    "#!/bin/sh\n"
+                                    "if [ \"$1\" = \"--version\" ]; then echo fake-spirv-val; exit 0; fi\n"
+                                    "echo deliberately-invalid-spirv >&2\n"
+                                    "exit 1\n");
+        std::filesystem::permissions(fake_tools / "glslc", std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace);
+        std::filesystem::permissions(fake_tools / "spirv-val", std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace);
+        const auto* original_path_value = std::getenv("PATH");
+        REQUIRE(original_path_value != nullptr);
+        const std::string original_path{original_path_value};
+        const auto fake_path = fake_tools.string() + ":" + original_path;
+        struct PathRestore {
+            std::string value;
+            ~PathRestore() { static_cast<void>(::setenv("PATH", value.c_str(), 1)); }
+        } restore{original_path};
+        REQUIRE(::setenv("PATH", fake_path.c_str(), 1) == 0);
+        const auto result = arpg::tools::validate_assets(fixture.source);
+        CHECK_FALSE(result);
+        CHECK(result.error().code == arpg::assets::AssetErrorCode::shader_validator_failure);
+        CHECK(result.error().message.find("deliberately-invalid-spirv") != std::string::npos);
+#endif
+    }
+}
+
+TEST_CASE("M5 directory store enforces path containment and object safety limits", "[unit][m5][assets]") {
+    arpg::tests::m5::FixtureTree fixture;
+    std::filesystem::create_directories(fixture.compiled / "objects");
+    arpg::tests::m5::write_text(fixture.compiled / "objects/proof.arpgasset", "proof");
+    arpg::assets::DirectoryAssetStore store{fixture.compiled};
+    CHECK(store.read("objects/proof.arpgasset"));
+    CHECK_FALSE(store.read("../outside"));
+
+    std::error_code error;
+    std::filesystem::create_symlink(fixture.compiled / "objects/proof.arpgasset",
+                                    fixture.compiled / "objects/link.arpgasset", error);
+    if (!error) {
+        const auto symlink = store.read("objects/link.arpgasset");
+        CHECK_FALSE(symlink);
+        CHECK(symlink.error().code == arpg::assets::AssetErrorCode::invalid_path);
+    }
+
+    const auto oversized = fixture.compiled / "objects/oversized.arpgasset";
+    arpg::tests::m5::write_text(oversized, "");
+    std::filesystem::resize_file(oversized, arpg::assets::max_artifact_bytes_m5 + 1U, error);
+    REQUIRE_FALSE(error);
+    const auto limited = store.read("objects/oversized.arpgasset");
+    CHECK_FALSE(limited);
+    CHECK(limited.error().code == arpg::assets::AssetErrorCode::safety_limit_exceeded);
+}
+
+TEST_CASE("M5 wire readers distinguish incompatible schemas from corrupt bytes", "[unit][m5][assets]") {
+    const auto ui_schema =
+        arpg::assets::deserialize_payload(arpg::assets::AssetType::ui_layout, 1U, std::span<const std::byte>{});
+    CHECK_FALSE(ui_schema);
+    CHECK(ui_schema.error().code == arpg::assets::AssetErrorCode::incompatible_version);
+
+    const auto id = arpg::assets::parse_asset_id("11111111-1111-4111-8111-111111111111").value();
+    arpg::assets::Artifact artifact{
+        .id = id,
+        .type = arpg::assets::AssetType::shader,
+        .payload_schema_version = 1U,
+        .cook_key = arpg::assets::sha256({}),
+        .asset = arpg::assets::ShaderAsset{.spirv = {0x07230203U}},
+    };
+    auto serialized = arpg::assets::serialize_artifact(artifact).value();
+    serialized[8U] = std::byte{2U};
+    const auto incompatible_artifact = arpg::assets::deserialize_artifact(serialized);
+    CHECK_FALSE(incompatible_artifact);
+    CHECK(incompatible_artifact.error().code == arpg::assets::AssetErrorCode::corrupt_artifact);
+
+    serialized = arpg::assets::serialize_artifact(artifact).value();
+    serialized[20U] = std::byte{1U};
+    const auto reserved_artifact = arpg::assets::deserialize_artifact(serialized);
+    CHECK_FALSE(reserved_artifact);
+    CHECK(reserved_artifact.error().code == arpg::assets::AssetErrorCode::corrupt_artifact);
 }

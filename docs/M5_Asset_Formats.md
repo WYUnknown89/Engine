@@ -34,7 +34,10 @@ asset_type=<shader|mesh|texture|map|ui_layout>
 
 Shader metadata adds `shader_stage=<vertex|fragment>`. Texture metadata adds
 `colour_space=<srgb|linear>` and `alpha_mode=<straight|opaque>`. No other M5
-type has settings.
+type has importer settings. Any type may add one
+`dependencies=<uuid>,<uuid>,...` field. Dependency IDs are canonical,
+strictly sorted, unique, non-self, and must resolve within the discovered
+source tree. Missing references and cycles are rejected before import.
 
 Recognized source suffixes are `.vert.glsl`, `.frag.glsl`, `.glb`, `.png`,
 `.amap`, and `.uilayout`.
@@ -84,9 +87,10 @@ dependency count, sorted dependency identities/body digests when dependencies
 exist, and the length-prefixed shader compiler/validator identity for shaders.
 Aliases are excluded, so a pure move retains the immutable object locator.
 
-M5 sources currently declare no production dependencies. The artifact and
-catalog wire formats and full-graph validator nevertheless support sorted,
-unique dependency IDs and reject missing, duplicate, self, and cyclic edges.
+The compiler validates the complete source graph before import. It processes
+dependencies before consumers and includes each direct dependency's artifact
+body digest in the consumer cook key. A changed dependency body therefore
+recooks its direct consumers while unrelated immutable artifacts are reused.
 
 ## `.arpgasset` v1
 
@@ -151,6 +155,14 @@ replaces `catalog.arpgcat` last. A failed cook therefore leaves the prior
 published catalog valid. The M5 catalog parser limit is 256 MiB and 1,000,000
 records.
 
+On incremental cooks, the compiler calculates the expected cook key before
+import. If that immutable locator already contains an exactly matching,
+fully validated artifact, import is skipped and its digest feeds dependent
+cook keys. Existing bytes at an immutable locator must match exactly; they are
+never overwritten. Shader subprocesses are invoked without a shell, use an
+entropy-named exclusive staging directory, and cap captured diagnostics at
+1 MiB.
+
 ## Runtime contract
 
 `DirectoryAssetStore`, `AssetCatalog`, and `AssetManager` are importer- and
@@ -164,4 +176,3 @@ renderer-owned resources. It caches mesh/texture resources by AssetId and
 artifact body digest, rejects a different resident digest for the same ID,
 validates opaque GPU handles before recording, and retains resources until
 renderer shutdown.
-

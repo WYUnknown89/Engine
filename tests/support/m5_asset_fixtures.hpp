@@ -199,6 +199,28 @@ struct FixtureTree {
         write_text(source / "proof.uilayout", "ARPG_UI_LAYOUT_OPAQUE 1\r\nopaque-proof\r\n");
         write_text(source / "proof.uilayout.assetmeta", metadata("55555555-5555-4555-8555-555555555555", "ui_layout"));
     }
+
+    void populate_renderer_types() const {
+        populate_all_types();
+        write_text(source / "proof.vert.glsl", "#version 450\n"
+                                               "layout(set=0,binding=0) uniform Camera{mat4 view_projection;} camera;\n"
+                                               "layout(location=0) in vec3 in_position;\n"
+                                               "layout(location=1) in vec3 in_normal;\n"
+                                               "layout(location=2) in vec2 in_uv;\n"
+                                               "layout(location=0) out vec3 fragment_colour;\n"
+                                               "layout(location=1) out vec2 fragment_uv;\n"
+                                               "void main(){gl_Position=camera.view_projection*vec4(in_position,1.0);"
+                                               "fragment_colour=abs(normalize(in_normal));fragment_uv=in_uv;}\n");
+        write_text(source / "proof.frag.glsl",
+                   "#version 450\n"
+                   "layout(location=0) in vec3 fragment_colour;\n"
+                   "layout(location=1) in vec2 fragment_uv;\n"
+                   "layout(set=0,binding=1) uniform sampler2D albedo_texture;\n"
+                   "layout(location=0) out vec4 out_colour;\n"
+                   "void main(){out_colour=texture(albedo_texture,fragment_uv)*vec4(fragment_colour,1.0);}\n");
+        write_text(source / "proof.frag.glsl.assetmeta",
+                   metadata("66666666-6666-4666-8666-666666666666", "shader", "shader_stage=fragment\n"));
+    }
 };
 
 } // namespace arpg::tests::m5

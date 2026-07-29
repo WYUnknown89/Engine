@@ -1,5 +1,6 @@
 #include "detail/process_runner.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstddef>
@@ -17,6 +18,19 @@ extern char** environ;
 #endif
 
 namespace arpg::tools::detail {
+namespace {
+
+constexpr std::size_t max_process_output_bytes = 1024U * 1024U;
+
+void append_bounded_output(ProcessResult& result, const char* data, const std::size_t size,
+                           bool& output_limit_exceeded) {
+    const auto available =
+        result.output.size() < max_process_output_bytes ? max_process_output_bytes - result.output.size() : 0U;
+    result.output.append(data, std::min(size, available));
+    output_limit_exceeded = output_limit_exceeded || size > available;
+}
+
+} // namespace
 
 #if defined(_WIN32)
 namespace {
@@ -101,11 +115,12 @@ auto run_process(const std::string_view executable,
                                                                "failed to start child process");
         }
         ProcessResult result;
+        bool output_limit_exceeded = false;
         std::array<char, 4096U> buffer{};
         DWORD count{};
         while (ReadFile(read_pipe, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr) != FALSE &&
                count != 0U) {
-            result.output.append(buffer.data(), count);
+            append_bounded_output(result, buffer.data(), static_cast<std::size_t>(count), output_limit_exceeded);
         }
         const auto wait_result = WaitForSingleObject(process.hProcess, INFINITE);
         DWORD exit_code{};
@@ -117,6 +132,10 @@ auto run_process(const std::string_view executable,
         if (wait_result != WAIT_OBJECT_0 || exit_result == FALSE) {
             return assets::AssetResult<ProcessResult>::failure(assets::AssetErrorCode::io_failure,
                                                                "failed to collect child-process status");
+        }
+        if (output_limit_exceeded) {
+            return assets::AssetResult<ProcessResult>::failure(assets::AssetErrorCode::safety_limit_exceeded,
+                                                               "child-process output exceeds the M5 safety limit");
         }
         return assets::AssetResult<ProcessResult>::success(std::move(result));
 #else
@@ -162,12 +181,13 @@ auto run_process(const std::string_view executable,
                                                                    std::string{strerror(spawn_error)});
         }
         ProcessResult result;
+        bool output_limit_exceeded = false;
         std::array<char, 4096U> buffer{};
         bool read_failed = false;
         while (true) {
             const auto count = read(pipe_descriptors[0], buffer.data(), buffer.size());
             if (count > 0) {
-                result.output.append(buffer.data(), static_cast<std::size_t>(count));
+                append_bounded_output(result, buffer.data(), static_cast<std::size_t>(count), output_limit_exceeded);
                 continue;
             }
             if (count < 0 && errno == EINTR) {
@@ -185,6 +205,10 @@ auto run_process(const std::string_view executable,
         if (read_failed || waited < 0) {
             return assets::AssetResult<ProcessResult>::failure(assets::AssetErrorCode::io_failure,
                                                                "failed to collect child-process output or status");
+        }
+        if (output_limit_exceeded) {
+            return assets::AssetResult<ProcessResult>::failure(assets::AssetErrorCode::safety_limit_exceeded,
+                                                               "child-process output exceeds the M5 safety limit");
         }
         result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
         return assets::AssetResult<ProcessResult>::success(std::move(result));

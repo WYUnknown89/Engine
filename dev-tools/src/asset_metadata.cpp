@@ -166,6 +166,16 @@ auto write_metadata(const Metadata& metadata) -> std::string {
         output += "alpha_mode=";
         output += metadata.alpha_mode == assets::AlphaMode::straight ? "straight\n" : "opaque\n";
     }
+    if (!metadata.dependencies.empty()) {
+        output += "dependencies=";
+        for (std::size_t index = 0U; index < metadata.dependencies.size(); ++index) {
+            if (index != 0U) {
+                output.push_back(',');
+            }
+            output += assets::format_asset_id(metadata.dependencies[index]);
+        }
+        output.push_back('\n');
+    }
     return output;
 }
 
@@ -262,6 +272,41 @@ auto parse_metadata(const std::span<const std::byte> bytes,
         }
         metadata.colour_space = colour->second == "srgb" ? assets::ColourSpace::srgb : assets::ColourSpace::linear;
         metadata.alpha_mode = alpha->second == "straight" ? assets::AlphaMode::straight : assets::AlphaMode::opaque;
+    }
+    const auto dependencies = fields.find("dependencies");
+    if (dependencies != fields.end()) {
+        expected.emplace("dependencies");
+        std::size_t dependency_start = 0U;
+        while (dependency_start < dependencies->second.size()) {
+            const auto end = dependencies->second.find(',', dependency_start);
+            const auto dependency_text =
+                std::string_view{dependencies->second}.substr(dependency_start, end - dependency_start);
+            const auto dependency = assets::parse_asset_id(dependency_text);
+            if (!dependency) {
+                return assets::AssetResult<std::pair<Metadata, std::string>>::failure(
+                    assets::AssetErrorCode::invalid_metadata, "dependencies must contain canonical UUIDv4 values");
+            }
+            metadata.dependencies.push_back(dependency.value());
+            if (end == std::string::npos) {
+                break;
+            }
+            dependency_start = end + 1U;
+            if (dependency_start == dependencies->second.size()) {
+                return assets::AssetResult<std::pair<Metadata, std::string>>::failure(
+                    assets::AssetErrorCode::invalid_metadata, "dependencies must not contain an empty value");
+            }
+        }
+        if (metadata.dependencies.empty() ||
+            !std::is_sorted(metadata.dependencies.begin(), metadata.dependencies.end()) ||
+            std::adjacent_find(metadata.dependencies.begin(), metadata.dependencies.end()) !=
+                metadata.dependencies.end()) {
+            return assets::AssetResult<std::pair<Metadata, std::string>>::failure(
+                assets::AssetErrorCode::invalid_metadata, "dependencies must be sorted and unique");
+        }
+        if (std::binary_search(metadata.dependencies.begin(), metadata.dependencies.end(), metadata.id)) {
+            return assets::AssetResult<std::pair<Metadata, std::string>>::failure(
+                assets::AssetErrorCode::self_dependency, "metadata contains a self-dependency");
+        }
     }
     if (fields.size() != expected.size() ||
         std::any_of(fields.begin(), fields.end(), [&](const auto& field) { return !expected.contains(field.first); })) {
@@ -372,6 +417,51 @@ auto discover(const std::filesystem::path& source_root) -> assets::AssetResult<s
         if (!sidecars.empty()) {
             return assets::AssetResult<std::vector<SourceEntry>>::failure(
                 assets::AssetErrorCode::invalid_metadata, "orphan metadata sidecar: " + *sidecars.begin());
+        }
+        std::map<assets::AssetId, std::size_t> indexes;
+        for (std::size_t index = 0U; index < entries.size(); ++index) {
+            indexes.emplace(entries[index].metadata.id, index);
+        }
+        for (const auto& entry : entries) {
+            for (const auto& dependency : entry.metadata.dependencies) {
+                if (!indexes.contains(dependency)) {
+                    return assets::AssetResult<std::vector<SourceEntry>>::failure(
+                        assets::AssetErrorCode::missing_dependency,
+                        std::string{entry.alias.string()} + ": dependency is absent from the source tree");
+                }
+            }
+        }
+        enum class Mark : std::uint8_t { unseen, visiting, visited };
+        std::vector<Mark> marks(entries.size(), Mark::unseen);
+        struct Frame {
+            std::size_t entry{0U};
+            std::size_t dependency{0U};
+        };
+        std::vector<Frame> stack;
+        for (std::size_t root = 0U; root < entries.size(); ++root) {
+            if (marks[root] != Mark::unseen) {
+                continue;
+            }
+            marks[root] = Mark::visiting;
+            stack.push_back({.entry = root});
+            while (!stack.empty()) {
+                auto& frame = stack.back();
+                const auto& dependencies = entries[frame.entry].metadata.dependencies;
+                if (frame.dependency == dependencies.size()) {
+                    marks[frame.entry] = Mark::visited;
+                    stack.pop_back();
+                    continue;
+                }
+                const auto dependency = indexes.at(dependencies[frame.dependency++]);
+                if (marks[dependency] == Mark::visiting) {
+                    return assets::AssetResult<std::vector<SourceEntry>>::failure(
+                        assets::AssetErrorCode::cyclic_dependency, "source dependency graph contains a cycle");
+                }
+                if (marks[dependency] == Mark::unseen) {
+                    marks[dependency] = Mark::visiting;
+                    stack.push_back({.entry = dependency});
+                }
+            }
         }
         return assets::AssetResult<std::vector<SourceEntry>>::success(std::move(entries));
     } catch (const std::bad_alloc&) {

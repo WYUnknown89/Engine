@@ -17,6 +17,7 @@ struct Metadata {
     assets::ShaderStage shader_stage{assets::ShaderStage::vertex};
     assets::ColourSpace colour_space{assets::ColourSpace::srgb};
     assets::AlphaMode alpha_mode{assets::AlphaMode::straight};
+    std::vector<assets::AssetId> dependencies{};
 };
 
 struct SourceEntry {

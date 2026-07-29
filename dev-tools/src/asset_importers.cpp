@@ -22,12 +22,6 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <unistd.h>
-#endif
-
 namespace arpg::tools::detail {
 namespace {
 
@@ -72,22 +66,14 @@ template <typename T>
     return true;
 }
 
-[[nodiscard]] auto process_id() noexcept -> std::uint64_t {
-#if defined(_WIN32)
-    return static_cast<std::uint64_t>(GetCurrentProcessId());
-#else
-    return static_cast<std::uint64_t>(getpid());
-#endif
-}
-
 struct TemporaryShaderFiles {
+    std::filesystem::path directory{};
     std::filesystem::path source{};
     std::filesystem::path output{};
 
     ~TemporaryShaderFiles() {
         std::error_code ignored;
-        std::filesystem::remove(source, ignored);
-        std::filesystem::remove(output, ignored);
+        std::filesystem::remove_all(directory, ignored);
     }
 };
 
@@ -98,12 +84,21 @@ struct TemporaryShaderFiles {
         return import_failure<assets::CpuAsset>(assets::AssetErrorCode::importer_failure,
                                                 "shader must be UTF-8 without NUL or #include");
     }
-    const auto digest = assets::format_sha256(assets::sha256(entry.source_bytes));
-    const auto temporary_stem = "arpg-m5-" + assets::format_asset_id_compact(entry.metadata.id) + "-" + digest + "-" +
-                                std::to_string(process_id());
+    const auto temporary_id = assets::generate_system_asset_id();
+    if (!temporary_id) {
+        return import_failure<assets::CpuAsset>(temporary_id.error().code, temporary_id.error().message);
+    }
+    const auto temporary_directory =
+        std::filesystem::temp_directory_path() / ("arpg-m5-" + assets::format_asset_id_compact(temporary_id.value()));
+    std::error_code directory_error;
+    if (!std::filesystem::create_directory(temporary_directory, directory_error) || directory_error) {
+        return import_failure<assets::CpuAsset>(assets::AssetErrorCode::io_failure,
+                                                "exclusive shader staging directory could not be created");
+    }
     TemporaryShaderFiles temporary{
-        .source = std::filesystem::temp_directory_path() / (temporary_stem + ".glsl"),
-        .output = std::filesystem::temp_directory_path() / (temporary_stem + ".spv"),
+        .directory = temporary_directory,
+        .source = temporary_directory / "source.glsl",
+        .output = temporary_directory / "output.spv",
     };
     {
         std::ofstream source_stream{temporary.source, std::ios::binary | std::ios::out | std::ios::trunc};
