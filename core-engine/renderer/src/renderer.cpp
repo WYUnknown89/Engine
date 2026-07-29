@@ -321,6 +321,8 @@ class Renderer::Impl {
         auto result = statistics_;
         result.renderer_cpu_allocations = cpu_resource_.allocation_count();
         result.gpu_allocations = gpu_allocator_.allocation_count();
+        result.resident_meshes = static_cast<std::uint32_t>(meshes_.size());
+        result.resident_textures = static_cast<std::uint32_t>(textures_.size());
         return result;
     }
     [[nodiscard]] auto info() const noexcept -> RendererInfo { return info_; }

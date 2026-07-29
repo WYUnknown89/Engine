@@ -110,6 +110,8 @@ struct RendererStatistics {
     std::uint64_t validation_errors{0U};
     std::uint64_t renderer_cpu_allocations{0U};
     std::uint64_t gpu_allocations{0U};
+    std::uint32_t resident_meshes{0U};
+    std::uint32_t resident_textures{0U};
     bool validation_enabled{false};
 };
 

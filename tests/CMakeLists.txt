@@ -292,4 +292,29 @@ if(ARPG_BUILD_DESKTOP_CLIENT)
     arpg_attach_m4_shaders(arpg_m4_renderer_benchmark)
     arpg_enable_project_warnings(arpg_m4_renderer_benchmark)
     arpg_register_format_sources(performance/m4_renderer_benchmark.cpp)
+
+    if(ARPG_BUILD_TOOLS)
+        add_executable(arpg_m5_vulkan_asset_integration integration/m5_vulkan_asset_integration.cpp)
+        target_include_directories(
+            arpg_m5_vulkan_asset_integration
+            PRIVATE
+                "${CMAKE_SOURCE_DIR}/core-engine/renderer/src"
+                "${CMAKE_CURRENT_SOURCE_DIR}/support"
+        )
+        target_compile_definitions(arpg_m5_vulkan_asset_integration PRIVATE ARPG_ENABLE_RENDERER_TEST_HOOKS=1)
+        target_link_libraries(
+            arpg_m5_vulkan_asset_integration
+            PRIVATE
+                arpg::project_options
+                arpg::platform_glfw
+                arpg::renderer_vulkan
+                arpg::tools
+                lodepng::lodepng
+        )
+        arpg_enable_project_warnings(arpg_m5_vulkan_asset_integration)
+        arpg_register_format_sources(
+            integration/m5_vulkan_asset_integration.cpp
+            support/m5_asset_fixtures.hpp
+        )
+    endif()
 endif()

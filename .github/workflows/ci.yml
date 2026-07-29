@@ -64,6 +64,8 @@ jobs:
         run: xvfb-run -a vulkaninfo --summary
       - name: Vulkan renderer integration
         run: xvfb-run -a ./build/linux-gcc-debug/tests/arpg_m4_vulkan_integration
+      - name: M5 cooked Vulkan asset integration
+        run: xvfb-run -a ./build/linux-gcc-debug/tests/arpg_m5_vulkan_asset_integration
       - name: Vulkan client smoke
         run: xvfb-run -a ./build/linux-gcc-debug/apps/arpg-client/arpg_client --smoke-presented-frames=120
       - name: Repeated resize smoke
