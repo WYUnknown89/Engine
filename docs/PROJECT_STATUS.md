@@ -6,27 +6,33 @@
 
 ## Status
 
-**Not started / planning gate**
+**Implementation in progress / Windows CI correction pending verification**
 
-M0 through M4 are complete. M4 implementation, validation, independent review,
-closure-branch CI, manual merge, and final `main` CI passed. M4 was merged by
-commit `13b29a6d6d1f4d45249520d44432b01e4c33246f`, and `main` is the current
-known-good M4-complete baseline. M5 has not started; implementation requires an
-approved decision-complete plan, independent architecture review, and explicit
-implementation authorization.
+M0 through M4 are complete. M5 implementation is underway on the approved
+`m5-asset-pipeline` branch. The published branch is five commits ahead of
+`origin/main` at `bcf1a3319d4b9f69fdd36ed49e91fd7ec81a8378`. GitHub Actions run
+[30462750640](https://github.com/WYUnknown89/Engine/actions/runs/30462750640)
+passed all five Linux jobs but failed the Windows MSVC build because
+`asset_id.cpp` included `bcrypt.h` without first establishing the Windows base
+types. The narrow local source correction is validated on Linux and is not yet
+pushed, so Windows CI confirmation remains open. M5 is not complete.
 
 ## Current Branch
 
-`main`
+`m5-asset-pipeline`
 
 ## Repository
 
 `WYUnknown89/Engine`
 
-## Latest Validated Commit
+## Latest Validation Checkpoints
 
-- `13b29a6d6d1f4d45249520d44432b01e4c33246f` – Merge branch
-  `m4-vulkan-renderer`; the M4-complete `main` baseline passed final
+- `bcf1a3319d4b9f69fdd36ed49e91fd7ec81a8378` – current published M5 branch
+  tip; all five Linux jobs passed in run 30462750640, while the Windows MSVC
+  build failed before tests because of the private Windows include-order defect
+  now corrected locally.
+- `283d5bca748eaf73d7b42d66fba763272fa5881f` – M4 finalization on `main`,
+  following the M4 merge; the M4-complete baseline passed final
   [Engine validation run 30252354381](https://github.com/WYUnknown89/Engine/actions/runs/30252354381).
 - `c13cffa992c49ccec39f301dd6afb69ff3c15104` – M4 closure documentation;
   [closure-branch validation run 30247445023](https://github.com/WYUnknown89/Engine/actions/runs/30247445023)
@@ -99,12 +105,42 @@ implementation authorization.
 - Forced Lavapipe integration/client smoke and physical Linux RADV integration:
   passed with 120/120 presentations and zero validation errors
 
+### M5 current local validation
+
+- Focused M5 suite: passed, 21/21 explicitly named M5 tests
+- GCC Debug: configured and built with at most two jobs; passed 114/114 CTest
+  cases
+- Clang Debug: configured and built with at most two jobs; passed 114/114 CTest
+  cases
+- GCC Release: configured and built with at most two jobs; passed 113/113
+  CTest cases
+- GCC Headless Debug: configured and built with at most two jobs; passed 72/72
+  CTest cases
+- `format-check`, `tidy`, and `git diff --check`: passed; the single tidy
+  process peaked at approximately 406 MiB observed RSS
+- Windows MSVC compilation has not been rerun locally because no suitable MSVC
+  environment is available; GitHub Actions verification is required after the
+  local commit is pushed
+
 ### GitHub Actions
 
 - Ubuntu GCC Debug: passed
 - Ubuntu Clang Debug: passed
 - Windows MSVC Debug: passed configure, build, and 4/4 CTest cases
 - Final workflow: [M0 validation #29833829404](https://github.com/WYUnknown89/Engine/actions/runs/29833829404)
+
+### M5 current branch validation
+
+- [Engine validation run 30462750640](https://github.com/WYUnknown89/Engine/actions/runs/30462750640)
+  passed Ubuntu GCC Debug, Ubuntu Clang Debug with format/tidy, Ubuntu GCC
+  Release, Ubuntu GCC Headless Debug, and Linux GLFW Client Smoke
+- Windows MSVC Debug configured successfully, then failed during compilation of
+  `core-engine/src/assets/asset_id.cpp`; the first diagnostic was
+  `bcrypt.h(39,44): error C4430: missing type specifier`, followed by cascading
+  undefined Windows base types
+- The local fix defines `WIN32_LEAN_AND_MEAN` and `NOMINMAX` and includes
+  `windows.h` before `bcrypt.h` in the private implementation. CI verification
+  of that correction remains pending until it is pushed
 
 ### M3 final validation
 
@@ -183,27 +219,39 @@ validation remains an accepted deferred platform-validation item, not an M4
 closure blocker, and must be performed when a suitable environment becomes
 available.
 
+## M5 Blockers
+
+Windows MSVC build/test verification of the local include-order correction,
+followed by a clean branch CI run and independent review. M5 remains in
+progress; no closure or milestone-completion claim has been made.
+
 ## Last Issue Identified
 
-Independent M4 review identified runtime recreation exception safety,
-incomplete policy coverage, and incomplete global C++ allocation
-instrumentation. Commit `3a371bfcf7a4232e7428ce408ce25a817a8c7a8a`
-corrected them, and independent re-review passed with no remaining
-implementation findings.
+The current published M5 branch failed Windows MSVC compilation because the
+Windows-only system RNG implementation included `bcrypt.h` before the Windows
+SDK base-type declarations. The local correction keeps the Windows macros and
+SDK headers private to `asset_id.cpp`, preserves the existing conditional
+`bcrypt` linkage, and awaits Windows CI verification.
 
 ## Exact Next Action
 
-Prepare a decision-complete M5 architecture plan, obtain independent
-architecture review, and receive explicit implementation authorization before
-creating an M5 branch or beginning implementation.
+Push the reviewed local correction without force, then inspect the resulting
+GitHub Actions run:
+
+```bash
+git push origin m5-asset-pipeline
+```
+
+If every required job passes, obtain independent review before any further M5
+implementation or closure work.
 
 ## Next Milestone
 
 **M5 – Asset Pipeline**
 
-**NOT STARTED / planning gate.** M5 requires planning, independent architecture
-review, an approved decision-complete plan, and explicit implementation
-authorization before a branch or implementation begins.
+**IN PROGRESS.** The approved M5 implementation exists on
+`m5-asset-pipeline`. Windows CI confirmation and independent review remain open;
+M5 must not be marked complete or advanced until those gates pass.
 
 ## Agent Handover Instructions
 
