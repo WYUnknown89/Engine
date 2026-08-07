@@ -9,13 +9,14 @@
 **Implementation in progress / Windows CI correction pending verification**
 
 M0 through M4 are complete. M5 implementation is underway on the approved
-`m5-asset-pipeline` branch. The published branch is five commits ahead of
-`origin/main` at `bcf1a3319d4b9f69fdd36ed49e91fd7ec81a8378`. GitHub Actions run
-[30462750640](https://github.com/WYUnknown89/Engine/actions/runs/30462750640)
-passed all five Linux jobs but failed the Windows MSVC build because
-`asset_id.cpp` included `bcrypt.h` without first establishing the Windows base
-types. The narrow local source correction is validated on Linux and is not yet
-pushed, so Windows CI confirmation remains open. M5 is not complete.
+`m5-asset-pipeline` branch. The published branch is six commits ahead of
+`origin/main` at `d86dc10b1dda46477ba7935e10462e4d3d4bc32b`. GitHub Actions run
+[30537570110](https://github.com/WYUnknown89/Engine/actions/runs/30537570110)
+passed all five Linux jobs and confirmed the `asset_id.cpp` Windows SDK fix,
+then failed the Windows MSVC build because `process_runner.cpp` allowed the
+`windows.h` `min` macro to collide with `std::min`. The narrow local source
+correction is validated on Linux and is not yet pushed, so Windows CI
+confirmation remains open. M5 is not complete.
 
 ## Current Branch
 
@@ -27,10 +28,11 @@ pushed, so Windows CI confirmation remains open. M5 is not complete.
 
 ## Latest Validation Checkpoints
 
-- `bcf1a3319d4b9f69fdd36ed49e91fd7ec81a8378` – current published M5 branch
-  tip; all five Linux jobs passed in run 30462750640, while the Windows MSVC
-  build failed before tests because of the private Windows include-order defect
-  now corrected locally.
+- `d86dc10b1dda46477ba7935e10462e4d3d4bc32b` – current published M5 branch
+  tip; all five Linux jobs passed in run 30537570110, while the Windows MSVC
+  build advanced past the corrected `asset_id.cpp` compilation and exposed a
+  private `windows.h` macro collision in `process_runner.cpp`, now corrected
+  locally.
 - `283d5bca748eaf73d7b42d66fba763272fa5881f` – M4 finalization on `main`,
   following the M4 merge; the M4-complete baseline passed final
   [Engine validation run 30252354381](https://github.com/WYUnknown89/Engine/actions/runs/30252354381).
@@ -116,8 +118,8 @@ pushed, so Windows CI confirmation remains open. M5 is not complete.
   CTest cases
 - GCC Headless Debug: configured and built with at most two jobs; passed 72/72
   CTest cases
-- `format-check`, `tidy`, and `git diff --check`: passed; the single tidy
-  process peaked at approximately 406 MiB observed RSS
+- `format-check`, `tidy`, and `git diff --check`: passed; the latest single tidy
+  process peaked at approximately 348 MiB observed RSS
 - Windows MSVC compilation has not been rerun locally because no suitable MSVC
   environment is available; GitHub Actions verification is required after the
   local commit is pushed
@@ -131,16 +133,16 @@ pushed, so Windows CI confirmation remains open. M5 is not complete.
 
 ### M5 current branch validation
 
-- [Engine validation run 30462750640](https://github.com/WYUnknown89/Engine/actions/runs/30462750640)
+- [Engine validation run 30537570110](https://github.com/WYUnknown89/Engine/actions/runs/30537570110)
   passed Ubuntu GCC Debug, Ubuntu Clang Debug with format/tidy, Ubuntu GCC
   Release, Ubuntu GCC Headless Debug, and Linux GLFW Client Smoke
 - Windows MSVC Debug configured successfully, then failed during compilation of
-  `core-engine/src/assets/asset_id.cpp`; the first diagnostic was
-  `bcrypt.h(39,44): error C4430: missing type specifier`, followed by cascading
-  undefined Windows base types
-- The local fix defines `WIN32_LEAN_AND_MEAN` and `NOMINMAX` and includes
-  `windows.h` before `bcrypt.h` in the private implementation. CI verification
-  of that correction remains pending until it is pushed
+  `dev-tools/src/process_runner.cpp`; the first diagnostic was
+  `process_runner.cpp(29,37): error C2589: '(': illegal token on right side of
+  '::'`, at the `std::min` call
+- The local fix defines `WIN32_LEAN_AND_MEAN` and `NOMINMAX` before including
+  `windows.h` in the private implementation. CI verification of that correction
+  remains pending until it is pushed
 
 ### M3 final validation
 
@@ -221,17 +223,17 @@ available.
 
 ## M5 Blockers
 
-Windows MSVC build/test verification of the local include-order correction,
+Windows MSVC build/test verification of the local macro-boundary correction,
 followed by a clean branch CI run and independent review. M5 remains in
 progress; no closure or milestone-completion claim has been made.
 
 ## Last Issue Identified
 
-The current published M5 branch failed Windows MSVC compilation because the
-Windows-only system RNG implementation included `bcrypt.h` before the Windows
-SDK base-type declarations. The local correction keeps the Windows macros and
-SDK headers private to `asset_id.cpp`, preserves the existing conditional
-`bcrypt` linkage, and awaits Windows CI verification.
+The current published M5 branch failed Windows MSVC compilation because
+`process_runner.cpp` included `windows.h` without disabling its `min` macro,
+which corrupted the later `std::min` expression. The local correction defines
+`NOMINMAX` and `WIN32_LEAN_AND_MEAN` at that private Windows SDK boundary and
+awaits Windows CI verification.
 
 ## Exact Next Action
 
