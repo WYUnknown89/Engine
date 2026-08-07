@@ -8,7 +8,9 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <iterator>
 #include <map>
+#include <new>
 #include <set>
 #include <span>
 #include <string>
@@ -316,6 +318,31 @@ auto parse_metadata(const std::span<const std::byte> bytes,
     return assets::AssetResult<std::pair<Metadata, std::string>>::success({metadata, write_metadata(metadata)});
 }
 
+auto validate_source_aliases(const std::span<const std::string_view> aliases) -> assets::AssetResult<void> {
+    try {
+        std::vector<std::string_view> ordered{aliases.begin(), aliases.end()};
+        std::sort(ordered.begin(), ordered.end());
+        if (std::adjacent_find(ordered.begin(), ordered.end()) != ordered.end()) {
+            return assets::AssetResult<void>::failure(assets::AssetErrorCode::duplicate_path,
+                                                      "source aliases contain an exact duplicate");
+        }
+
+        std::vector<std::string> folded;
+        folded.reserve(ordered.size());
+        std::transform(ordered.begin(), ordered.end(), std::back_inserter(folded),
+                       [](const std::string_view alias) { return assets::ascii_case_fold(alias); });
+        std::sort(folded.begin(), folded.end());
+        if (std::adjacent_find(folded.begin(), folded.end()) != folded.end()) {
+            return assets::AssetResult<void>::failure(assets::AssetErrorCode::case_collision,
+                                                      "source aliases collide under ASCII case folding");
+        }
+        return assets::AssetResult<void>::success();
+    } catch (const std::bad_alloc&) {
+        return assets::AssetResult<void>::failure(assets::AssetErrorCode::allocation_failure,
+                                                  "source alias validation allocation failed");
+    }
+}
+
 auto discover(const std::filesystem::path& source_root) -> assets::AssetResult<std::vector<SourceEntry>> {
     try {
         std::error_code error;
@@ -372,15 +399,19 @@ auto discover(const std::filesystem::path& source_root) -> assets::AssetResult<s
         }
         std::sort(sources.begin(), sources.end(),
                   [](const auto& left, const auto& right) { return left.first.string() < right.first.string(); });
-        std::set<std::string> folded;
+        std::vector<std::string_view> aliases;
+        aliases.reserve(sources.size());
+        std::transform(sources.begin(), sources.end(), std::back_inserter(aliases),
+                       [](const auto& source) { return source.first.string(); });
+        const auto alias_validation = validate_source_aliases(aliases);
+        if (!alias_validation) {
+            return assets::AssetResult<std::vector<SourceEntry>>::failure(alias_validation.error().code,
+                                                                          alias_validation.error().message);
+        }
         std::set<assets::AssetId> ids;
         std::vector<SourceEntry> entries;
         entries.reserve(sources.size());
         for (const auto& [alias, path] : sources) {
-            if (!folded.emplace(assets::ascii_case_fold(alias.string())).second) {
-                return assets::AssetResult<std::vector<SourceEntry>>::failure(
-                    assets::AssetErrorCode::case_collision, "source aliases collide under ASCII case folding");
-            }
             const auto sidecar_alias = std::string{alias.string()} + ".assetmeta";
             if (sidecars.erase(sidecar_alias) == 0U) {
                 return assets::AssetResult<std::vector<SourceEntry>>::failure(

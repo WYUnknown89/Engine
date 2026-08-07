@@ -6,6 +6,7 @@
 #include "arpg/assets/types.hpp"
 #include "arpg/assets/virtual_path.hpp"
 #include "arpg/tools/asset_compiler.hpp"
+#include "detail/asset_tool_detail.hpp"
 #include "m5_asset_fixtures.hpp"
 
 #include <array>
@@ -59,8 +60,29 @@ TEST_CASE("M5 AssetId has canonical UUIDv4 identity and explicit entropy failure
     CHECK_FALSE(arpg::assets::parse_asset_id("00010203-0405-4607-c809-0a0b0c0d0e0f"));
     FixedRandom failure{false};
     const auto failed = arpg::assets::generate_asset_id(failure);
-    CHECK_FALSE(failed);
+    REQUIRE_FALSE(failed);
     CHECK(failed.error().code == arpg::assets::AssetErrorCode::entropy_failure);
+}
+
+TEST_CASE("M5 AssetResult constructs only its active success or failure state", "[unit][m5][assets]") {
+    auto value_success = arpg::assets::AssetResult<int>::success(42);
+    REQUIRE(value_success);
+    CHECK(value_success.value() == 42);
+
+    auto value_failure = arpg::assets::AssetResult<int>::failure(arpg::assets::AssetErrorCode::internal_failure,
+                                                                 "actionable value failure");
+    REQUIRE_FALSE(value_failure);
+    CHECK(value_failure.error().code == arpg::assets::AssetErrorCode::internal_failure);
+    CHECK(value_failure.error().message == "actionable value failure");
+
+    auto void_success = arpg::assets::AssetResult<void>::success();
+    REQUIRE(void_success);
+
+    auto void_failure =
+        arpg::assets::AssetResult<void>::failure(arpg::assets::AssetErrorCode::io_failure, "actionable void failure");
+    REQUIRE_FALSE(void_failure);
+    CHECK(void_failure.error().code == arpg::assets::AssetErrorCode::io_failure);
+    CHECK(void_failure.error().message == "actionable void failure");
 }
 
 TEST_CASE("M5 SHA-256 matches standard vectors", "[unit][m5][assets]") {
@@ -87,7 +109,6 @@ TEST_CASE("M5 all five source types cook, catalog, and load as typed CPU assets"
     arpg::tests::m5::FixtureTree fixture;
     fixture.populate_all_types();
     const auto validation = arpg::tools::validate_assets(fixture.source);
-    INFO(validation.error().message);
     REQUIRE(validation);
     CHECK(validation.value().discovered == 5U);
     CHECK(validation.value().imported == 5U);
@@ -149,13 +170,13 @@ TEST_CASE("M5 malformed metadata and discovery failures are controlled", "[unit]
     arpg::tests::m5::FixtureTree fixture;
     arpg::tests::m5::write_text(fixture.source / "bad.png", "not a png");
     auto result = arpg::tools::validate_assets(fixture.source);
-    CHECK_FALSE(result);
+    REQUIRE_FALSE(result);
     CHECK(result.error().code == arpg::assets::AssetErrorCode::invalid_metadata);
     arpg::tests::m5::write_text(fixture.source / "bad.png.assetmeta",
                                 arpg::tests::m5::metadata("33333333-3333-4333-8333-333333333333", "texture",
                                                           "colour_space=srgb\nalpha_mode=opaque\nunknown=x\n"));
     result = arpg::tools::validate_assets(fixture.source);
-    CHECK_FALSE(result);
+    REQUIRE_FALSE(result);
     CHECK(result.error().code == arpg::assets::AssetErrorCode::invalid_metadata);
 }
 
@@ -173,7 +194,7 @@ TEST_CASE("M5 artifact and catalog corruption is rejected", "[unit][m5][assets]"
     CHECK(arpg::assets::deserialize_artifact(bytes.value()));
     bytes.value().back() ^= std::byte{1U};
     const auto corrupt = arpg::assets::deserialize_artifact(bytes.value());
-    CHECK_FALSE(corrupt);
+    REQUIRE_FALSE(corrupt);
     CHECK(corrupt.error().code == arpg::assets::AssetErrorCode::corrupt_artifact);
 
     arpg::tests::m5::FixtureTree fixture;
@@ -247,22 +268,41 @@ TEST_CASE("M5 a pure source rename changes only catalog aliases", "[integration]
     CHECK(renamed == original);
 }
 
-TEST_CASE("M5 discovery rejects case collisions and orphan metadata deterministically", "[unit][m5][assets]") {
+TEST_CASE("M5 source alias collision policy is host-filesystem independent and deterministic", "[unit][m5][assets]") {
+    constexpr std::array<std::string_view, 2> case_collision{"proof.png", "Proof.png"};
+    constexpr std::array<std::string_view, 2> reversed_case_collision{"Proof.png", "proof.png"};
+    const auto first_case = arpg::tools::detail::validate_source_aliases(case_collision);
+    const auto second_case = arpg::tools::detail::validate_source_aliases(reversed_case_collision);
+    REQUIRE_FALSE(first_case);
+    REQUIRE_FALSE(second_case);
+    CHECK(first_case.error().code == arpg::assets::AssetErrorCode::case_collision);
+    CHECK(second_case.error().code == first_case.error().code);
+    CHECK(second_case.error().message == first_case.error().message);
+
+    constexpr std::array<std::string_view, 3> duplicate_before_case{"proof.png", "Proof.png", "proof.png"};
+    constexpr std::array<std::string_view, 3> reversed_duplicate_before_case{"proof.png", "proof.png", "Proof.png"};
+    const auto first_duplicate = arpg::tools::detail::validate_source_aliases(duplicate_before_case);
+    const auto second_duplicate = arpg::tools::detail::validate_source_aliases(reversed_duplicate_before_case);
+    REQUIRE_FALSE(first_duplicate);
+    REQUIRE_FALSE(second_duplicate);
+    CHECK(first_duplicate.error().code == arpg::assets::AssetErrorCode::duplicate_path);
+    CHECK(second_duplicate.error().code == first_duplicate.error().code);
+    CHECK(second_duplicate.error().message == first_duplicate.error().message);
+
+    constexpr std::array<std::string_view, 2> distinct{"proof.png", "proof2.png"};
+    CHECK(arpg::tools::detail::validate_source_aliases(distinct));
+}
+
+TEST_CASE("M5 discovery rejects orphan metadata deterministically", "[unit][m5][assets]") {
     arpg::tests::m5::FixtureTree fixture;
     fixture.populate_all_types();
-    arpg::tests::m5::write_bytes(fixture.source / "Proof.png",
-                                 arpg::tests::m5::read_bytes(fixture.source / "proof.png"));
-    arpg::tests::m5::write_text(fixture.source / "Proof.png.assetmeta",
+    arpg::tests::m5::write_text(fixture.source / "orphan.png.assetmeta",
                                 arpg::tests::m5::metadata("66666666-6666-4666-8666-666666666666", "texture",
                                                           "colour_space=srgb\nalpha_mode=opaque\n"));
-    auto result = arpg::tools::validate_assets(fixture.source);
-    CHECK_FALSE(result);
-    CHECK(result.error().code == arpg::assets::AssetErrorCode::case_collision);
-
-    std::filesystem::remove(fixture.source / "Proof.png");
-    result = arpg::tools::validate_assets(fixture.source);
-    CHECK_FALSE(result);
+    const auto result = arpg::tools::validate_assets(fixture.source);
+    REQUIRE_FALSE(result);
     CHECK(result.error().code == arpg::assets::AssetErrorCode::invalid_metadata);
+    CHECK(result.error().message == "orphan metadata sidecar: orphan.png.assetmeta");
 }
 
 TEST_CASE("M5 dependency metadata rejects invalid graphs and propagates incremental cook keys",
@@ -278,14 +318,14 @@ TEST_CASE("M5 dependency metadata rejects invalid graphs and propagates incremen
             fixture.source / "proof.uilayout.assetmeta",
             arpg::tests::m5::metadata(ui_id, "ui_layout", "dependencies=66666666-6666-4666-8666-666666666666\n"));
         auto result = arpg::tools::validate_assets(fixture.source);
-        CHECK_FALSE(result);
+        REQUIRE_FALSE(result);
         CHECK(result.error().code == arpg::assets::AssetErrorCode::missing_dependency);
 
         arpg::tests::m5::write_text(
             fixture.source / "proof.uilayout.assetmeta",
             arpg::tests::m5::metadata(ui_id, "ui_layout", "dependencies=55555555-5555-4555-8555-555555555555\n"));
         result = arpg::tools::validate_assets(fixture.source);
-        CHECK_FALSE(result);
+        REQUIRE_FALSE(result);
         CHECK(result.error().code == arpg::assets::AssetErrorCode::self_dependency);
 
         arpg::tests::m5::write_text(
@@ -295,7 +335,7 @@ TEST_CASE("M5 dependency metadata rejects invalid graphs and propagates incremen
             fixture.source / "proof.amap.assetmeta",
             arpg::tests::m5::metadata(map_id, "map", "dependencies=55555555-5555-4555-8555-555555555555\n"));
         result = arpg::tools::validate_assets(fixture.source);
-        CHECK_FALSE(result);
+        REQUIRE_FALSE(result);
         CHECK(result.error().code == arpg::assets::AssetErrorCode::cyclic_dependency);
     }
 
@@ -339,13 +379,13 @@ TEST_CASE("M5 importer contracts reject malformed GLB PNG AMAP and opaque UI sou
     SECTION("GLB") {
         arpg::tests::m5::write_text(fixture.source / "proof.glb", "not a GLB");
         const auto result = arpg::tools::validate_assets(fixture.source);
-        CHECK_FALSE(result);
+        REQUIRE_FALSE(result);
         CHECK(result.error().code == arpg::assets::AssetErrorCode::importer_failure);
     }
     SECTION("PNG") {
         arpg::tests::m5::write_text(fixture.source / "proof.png", "not a PNG");
         const auto result = arpg::tools::validate_assets(fixture.source);
-        CHECK_FALSE(result);
+        REQUIRE_FALSE(result);
         CHECK(result.error().code == arpg::assets::AssetErrorCode::importer_failure);
     }
     SECTION("AMAP") {
@@ -353,14 +393,14 @@ TEST_CASE("M5 importer contracts reject malformed GLB PNG AMAP and opaque UI sou
         bytes.back() ^= std::byte{1U};
         arpg::tests::m5::write_bytes(fixture.source / "proof.amap", bytes);
         const auto result = arpg::tools::validate_assets(fixture.source);
-        CHECK_FALSE(result);
+        REQUIRE_FALSE(result);
         CHECK(result.error().code == arpg::assets::AssetErrorCode::importer_failure);
     }
     SECTION("UI layout") {
         arpg::tests::m5::write_text(fixture.source / "proof.uilayout",
                                     "ARPG_UI_LAYOUT_OPAQUE 1\ntrailing whitespace \n");
         const auto result = arpg::tools::validate_assets(fixture.source);
-        CHECK_FALSE(result);
+        REQUIRE_FALSE(result);
         CHECK(result.error().code == arpg::assets::AssetErrorCode::importer_failure);
     }
 }
@@ -417,7 +457,7 @@ TEST_CASE("M5 shader compiler and validator failures remain distinct and actiona
         arpg::tests::m5::write_text(fixture.source / "proof.vert.glsl",
                                     "#version 450\nthis is deliberately invalid GLSL\n");
         const auto result = arpg::tools::validate_assets(fixture.source);
-        CHECK_FALSE(result);
+        REQUIRE_FALSE(result);
         CHECK(result.error().code == arpg::assets::AssetErrorCode::shader_compiler_failure);
         CHECK_FALSE(result.error().message.empty());
     }
@@ -456,7 +496,7 @@ TEST_CASE("M5 shader compiler and validator failures remain distinct and actiona
         } restore{original_path};
         REQUIRE(::setenv("PATH", fake_path.c_str(), 1) == 0);
         const auto result = arpg::tools::validate_assets(fixture.source);
-        CHECK_FALSE(result);
+        REQUIRE_FALSE(result);
         CHECK(result.error().code == arpg::assets::AssetErrorCode::shader_validator_failure);
         CHECK(result.error().message.find("deliberately-invalid-spirv") != std::string::npos);
 #endif
@@ -476,7 +516,7 @@ TEST_CASE("M5 directory store enforces path containment and object safety limits
                                     fixture.compiled / "objects/link.arpgasset", error);
     if (!error) {
         const auto symlink = store.read("objects/link.arpgasset");
-        CHECK_FALSE(symlink);
+        REQUIRE_FALSE(symlink);
         CHECK(symlink.error().code == arpg::assets::AssetErrorCode::invalid_path);
     }
 
@@ -485,14 +525,14 @@ TEST_CASE("M5 directory store enforces path containment and object safety limits
     std::filesystem::resize_file(oversized, arpg::assets::max_artifact_bytes_m5 + 1U, error);
     REQUIRE_FALSE(error);
     const auto limited = store.read("objects/oversized.arpgasset");
-    CHECK_FALSE(limited);
+    REQUIRE_FALSE(limited);
     CHECK(limited.error().code == arpg::assets::AssetErrorCode::safety_limit_exceeded);
 }
 
 TEST_CASE("M5 wire readers distinguish incompatible schemas from corrupt bytes", "[unit][m5][assets]") {
     const auto ui_schema =
         arpg::assets::deserialize_payload(arpg::assets::AssetType::ui_layout, 1U, std::span<const std::byte>{});
-    CHECK_FALSE(ui_schema);
+    REQUIRE_FALSE(ui_schema);
     CHECK(ui_schema.error().code == arpg::assets::AssetErrorCode::incompatible_version);
 
     const auto id = arpg::assets::parse_asset_id("11111111-1111-4111-8111-111111111111").value();
@@ -506,12 +546,12 @@ TEST_CASE("M5 wire readers distinguish incompatible schemas from corrupt bytes",
     auto serialized = arpg::assets::serialize_artifact(artifact).value();
     serialized[8U] = std::byte{2U};
     const auto incompatible_artifact = arpg::assets::deserialize_artifact(serialized);
-    CHECK_FALSE(incompatible_artifact);
+    REQUIRE_FALSE(incompatible_artifact);
     CHECK(incompatible_artifact.error().code == arpg::assets::AssetErrorCode::corrupt_artifact);
 
     serialized = arpg::assets::serialize_artifact(artifact).value();
     serialized[20U] = std::byte{1U};
     const auto reserved_artifact = arpg::assets::deserialize_artifact(serialized);
-    CHECK_FALSE(reserved_artifact);
+    REQUIRE_FALSE(reserved_artifact);
     CHECK(reserved_artifact.error().code == arpg::assets::AssetErrorCode::corrupt_artifact);
 }

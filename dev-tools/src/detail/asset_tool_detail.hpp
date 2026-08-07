@@ -6,7 +6,9 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace arpg::tools::detail {
@@ -36,6 +38,7 @@ struct SourceEntry {
 [[nodiscard]] auto parse_metadata(std::span<const std::byte> bytes,
                                   std::string_view alias) -> assets::AssetResult<std::pair<Metadata, std::string>>;
 [[nodiscard]] auto write_metadata(const Metadata& metadata) -> std::string;
+[[nodiscard]] auto validate_source_aliases(std::span<const std::string_view> aliases) -> assets::AssetResult<void>;
 [[nodiscard]] auto discover(const std::filesystem::path& source_root) -> assets::AssetResult<std::vector<SourceEntry>>;
 [[nodiscard]] auto import_source(const SourceEntry& entry,
                                  std::string_view shader_tool_identity) -> assets::AssetResult<assets::CpuAsset>;

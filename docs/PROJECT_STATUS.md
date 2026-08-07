@@ -9,14 +9,14 @@
 **Implementation in progress / Windows CI correction pending verification**
 
 M0 through M4 are complete. M5 implementation is underway on the approved
-`m5-asset-pipeline` branch. The published branch is six commits ahead of
-`origin/main` at `d86dc10b1dda46477ba7935e10462e4d3d4bc32b`. GitHub Actions run
-[30537570110](https://github.com/WYUnknown89/Engine/actions/runs/30537570110)
-passed all five Linux jobs and confirmed the `asset_id.cpp` Windows SDK fix,
-then failed the Windows MSVC build because `process_runner.cpp` allowed the
-`windows.h` `min` macro to collide with `std::min`. The narrow local source
-correction is validated on Linux and is not yet pushed, so Windows CI
-confirmation remains open. M5 is not complete.
+`m5-asset-pipeline` branch. The published branch is seven commits ahead of
+`origin/main` at `38f77fac304c1cddbf0beee6f0ada7ed83e9458f`. GitHub Actions run
+[31186514080](https://github.com/WYUnknown89/Engine/actions/runs/31186514080)
+passed all five Linux jobs and the Windows MSVC configure/build, then passed
+111/113 Windows tests. The two failures exposed a non-portable case-collision
+fixture and eager successful-result error storage. Both narrow corrections are
+validated locally and are not yet pushed, so Windows CI confirmation remains
+open. M5 is not complete.
 
 ## Current Branch
 
@@ -28,11 +28,9 @@ confirmation remains open. M5 is not complete.
 
 ## Latest Validation Checkpoints
 
-- `d86dc10b1dda46477ba7935e10462e4d3d4bc32b` – current published M5 branch
-  tip; all five Linux jobs passed in run 30537570110, while the Windows MSVC
-  build advanced past the corrected `asset_id.cpp` compilation and exposed a
-  private `windows.h` macro collision in `process_runner.cpp`, now corrected
-  locally.
+- `38f77fac304c1cddbf0beee6f0ada7ed83e9458f` – current published M5 branch
+  tip; all five Linux jobs and the Windows MSVC build passed in run 31186514080,
+  while two Windows tests exposed portability defects now corrected locally.
 - `283d5bca748eaf73d7b42d66fba763272fa5881f` – M4 finalization on `main`,
   following the M4 merge; the M4-complete baseline passed final
   [Engine validation run 30252354381](https://github.com/WYUnknown89/Engine/actions/runs/30252354381).
@@ -109,18 +107,21 @@ confirmation remains open. M5 is not complete.
 
 ### M5 current local validation
 
-- Focused M5 suite: passed, 21/21 explicitly named M5 tests
-- GCC Debug: configured and built with at most two jobs; passed 114/114 CTest
+- Focused failure-contract suite: passed, 7/7 tests; complete M5 suite passed
+  23/23 tests
+- Prepared cached-access proof: `operations=300000 allocations=0 io_reads=0`
+  with `checksum=22500000`
+- GCC Debug: fresh configured and built with at most two jobs; passed 116/116 CTest
   cases
-- Clang Debug: configured and built with at most two jobs; passed 114/114 CTest
+- Clang Debug: fresh configured and built with at most two jobs; passed 116/116 CTest
   cases
-- GCC Release: configured and built with at most two jobs; passed 113/113
+- GCC Release: fresh configured and built with at most two jobs; passed 115/115
   CTest cases
-- GCC Headless Debug: configured and built with at most two jobs; passed 72/72
-  CTest cases
+- GCC Headless Debug: fresh configured and built with at most two jobs; passed
+  72/72 CTest cases
 - `format-check`, `tidy`, and `git diff --check`: passed; the latest single tidy
-  process peaked at approximately 348 MiB observed RSS
-- Windows MSVC compilation has not been rerun locally because no suitable MSVC
+  process peaked at approximately 358 MiB observed RSS
+- Windows MSVC tests have not been rerun locally because no suitable MSVC
   environment is available; GitHub Actions verification is required after the
   local commit is pushed
 
@@ -133,16 +134,22 @@ confirmation remains open. M5 is not complete.
 
 ### M5 current branch validation
 
-- [Engine validation run 30537570110](https://github.com/WYUnknown89/Engine/actions/runs/30537570110)
+- [Engine validation run 31186514080](https://github.com/WYUnknown89/Engine/actions/runs/31186514080)
   passed Ubuntu GCC Debug, Ubuntu Clang Debug with format/tidy, Ubuntu GCC
   Release, Ubuntu GCC Headless Debug, and Linux GLFW Client Smoke
-- Windows MSVC Debug configured successfully, then failed during compilation of
-  `dev-tools/src/process_runner.cpp`; the first diagnostic was
-  `process_runner.cpp(29,37): error C2589: '(': illegal token on right side of
-  '::'`, at the `std::min` call
-- The local fix defines `WIN32_LEAN_AND_MEAN` and `NOMINMAX` before including
-  `windows.h` in the private implementation. CI verification of that correction
-  remains pending until it is pushed
+- Windows MSVC Debug configured and built successfully, then passed 111/113
+  CTest cases
+- `M5 discovery rejects case collisions and orphan metadata deterministically`
+  failed because the case-insensitive filesystem could not create two distinct
+  `proof.png`/`Proof.png` source files
+- `M5 prepared asset access allocates and reads nothing` reported
+  `operations=300000 allocations=100000 io_reads=0`; successful cached loads
+  eagerly constructed an otherwise-unused `AssetError` containing a string
+- Local collision coverage now passes synthetic candidate aliases through the
+  same internal validator used by discovery, and orphan metadata uses a
+  platform-valid filesystem fixture
+- Local `AssetResult<T>` and `AssetResult<void>` success storage now leaves the
+  optional error state disengaged; failure code and message behavior is retained
 
 ### M3 final validation
 
@@ -223,17 +230,18 @@ available.
 
 ## M5 Blockers
 
-Windows MSVC build/test verification of the local macro-boundary correction,
+Windows MSVC test verification of the two local portability corrections,
 followed by a clean branch CI run and independent review. M5 remains in
 progress; no closure or milestone-completion claim has been made.
 
 ## Last Issue Identified
 
-The current published M5 branch failed Windows MSVC compilation because
-`process_runner.cpp` included `windows.h` without disabling its `min` macro,
-which corrupted the later `std::min` expression. The local correction defines
-`NOMINMAX` and `WIN32_LEAN_AND_MEAN` at that private Windows SDK boundary and
-awaits Windows CI verification.
+The current published M5 branch builds under Windows MSVC but has two failing
+tests. The case-collision fixture relied on filesystem entries that cannot
+coexist on the normal Windows runner, while every cached successful load
+constructed `AssetError::message` and incurred one MSVC Debug allocation. The
+local corrections use host-independent synthetic alias validation and inactive
+optional error storage on success, and await Windows CI verification.
 
 ## Exact Next Action
 

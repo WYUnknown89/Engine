@@ -110,14 +110,14 @@ TEST_CASE("M5 catalog graph rejects missing, self, and cyclic dependencies deter
                                            .locator = arpg::assets::artifact_locator(asset_id, key)};
     };
     auto result = arpg::assets::AssetCatalog::create({make_record(first, {second}, "first.vert.glsl")});
-    CHECK_FALSE(result);
+    REQUIRE_FALSE(result);
     CHECK(result.error().code == arpg::assets::AssetErrorCode::missing_dependency);
     result = arpg::assets::AssetCatalog::create({make_record(first, {first}, "first.vert.glsl")});
-    CHECK_FALSE(result);
+    REQUIRE_FALSE(result);
     CHECK(result.error().code == arpg::assets::AssetErrorCode::self_dependency);
     result = arpg::assets::AssetCatalog::create(
         {make_record(first, {second}, "first.vert.glsl"), make_record(second, {first}, "second.vert.glsl")});
-    CHECK_FALSE(result);
+    REQUIRE_FALSE(result);
     CHECK(result.error().code == arpg::assets::AssetErrorCode::cyclic_dependency);
 }
 

@@ -85,7 +85,12 @@ if(ARPG_BUILD_TOOLS)
         unit/m5_asset_tests.cpp
     )
     add_executable(arpg_m5_asset_tests ${ARPG_M5_ASSET_TEST_SOURCES})
-    target_include_directories(arpg_m5_asset_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+    target_include_directories(
+        arpg_m5_asset_tests
+        PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/support"
+            "${CMAKE_SOURCE_DIR}/dev-tools/src"
+    )
     target_link_libraries(
         arpg_m5_asset_tests
         PRIVATE

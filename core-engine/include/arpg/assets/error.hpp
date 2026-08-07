@@ -53,7 +53,7 @@ template <typename T> class AssetResult {
 
     [[nodiscard]] static auto failure(AssetErrorCode code, std::string message) -> AssetResult {
         AssetResult result;
-        result.error_ = {.code = code, .message = std::move(message)};
+        result.error_ = AssetError{.code = code, .message = std::move(message)};
         return result;
     }
 
@@ -62,11 +62,11 @@ template <typename T> class AssetResult {
     [[nodiscard]] auto value() & -> T& { return *value_; }
     [[nodiscard]] auto value() const& -> const T& { return *value_; }
     [[nodiscard]] auto value() && -> T&& { return std::move(*value_); }
-    [[nodiscard]] auto error() const noexcept -> const AssetError& { return error_; }
+    [[nodiscard]] auto error() const noexcept -> const AssetError& { return *error_; }
 
   private:
     std::optional<T> value_{};
-    AssetError error_{};
+    std::optional<AssetError> error_{};
 };
 
 template <> class AssetResult<void> {
@@ -79,17 +79,17 @@ template <> class AssetResult<void> {
 
     [[nodiscard]] static auto failure(AssetErrorCode code, std::string message) -> AssetResult {
         AssetResult result;
-        result.error_ = {.code = code, .message = std::move(message)};
+        result.error_ = AssetError{.code = code, .message = std::move(message)};
         return result;
     }
 
     [[nodiscard]] auto succeeded() const noexcept -> bool { return succeeded_; }
     [[nodiscard]] explicit operator bool() const noexcept { return succeeded(); }
-    [[nodiscard]] auto error() const noexcept -> const AssetError& { return error_; }
+    [[nodiscard]] auto error() const noexcept -> const AssetError& { return *error_; }
 
   private:
     bool succeeded_{false};
-    AssetError error_{};
+    std::optional<AssetError> error_{};
 };
 
 } // namespace arpg::assets
