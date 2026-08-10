@@ -1,5 +1,7 @@
 #include "arpg/assets/asset_manager.hpp"
 
+#include "arpg/core/detail/lifetime_token.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -9,11 +11,7 @@
 namespace arpg::assets {
 
 AssetManager::AssetManager(AssetCatalog catalog, std::shared_ptr<const IAssetStore> store)
-    : catalog_(std::move(catalog)), store_(std::move(store)), owner_token_(reinterpret_cast<std::uintptr_t>(this)) {
-    if (owner_token_ == 0U) {
-        owner_token_ = 1U;
-    }
-}
+    : catalog_(std::move(catalog)), store_(std::move(store)), owner_token_(core::detail::acquire_lifetime_token()) {}
 
 template <typename T>
 auto AssetManager::load_typed(const AssetId& id, const AssetType expected) -> AssetResult<AssetHandle<T>> {

@@ -53,10 +53,10 @@ template <typename Tag> class GpuAssetHandle {
 
   private:
     static constexpr std::uint32_t invalid_index = ~std::uint32_t{0U};
-    constexpr GpuAssetHandle(const std::uintptr_t owner_token, const std::uint32_t index,
+    constexpr GpuAssetHandle(const std::uint64_t owner_token, const std::uint32_t index,
                              const std::uint32_t generation) noexcept
         : owner_token_(owner_token), index_(index), generation_(generation) {}
-    std::uintptr_t owner_token_{0U};
+    std::uint64_t owner_token_{0U};
     std::uint32_t index_{invalid_index};
     std::uint32_t generation_{0U};
     friend class Renderer;

@@ -3,6 +3,7 @@
 #include "arpg/assets/store.hpp"
 #include "arpg/assets/types.hpp"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -55,6 +56,35 @@ struct RuntimeFixture {
                            .alias = arpg::assets::VirtualPath::parse(alias).value(),
                            .locator = locator});
     }
+};
+
+class AssetManagerStorage final {
+  public:
+    AssetManagerStorage() = default;
+    ~AssetManagerStorage() { reset(); }
+
+    AssetManagerStorage(const AssetManagerStorage&) = delete;
+    auto operator=(const AssetManagerStorage&) -> AssetManagerStorage& = delete;
+
+    [[nodiscard]] auto
+    construct(arpg::assets::AssetCatalog catalog,
+              std::shared_ptr<const arpg::assets::IAssetStore> store) -> arpg::assets::AssetManager& {
+        reset();
+        manager_ = std::construct_at(reinterpret_cast<arpg::assets::AssetManager*>(storage_.data()), std::move(catalog),
+                                     std::move(store));
+        return *manager_;
+    }
+
+    void reset() noexcept {
+        if (manager_ != nullptr) {
+            std::destroy_at(manager_);
+            manager_ = nullptr;
+        }
+    }
+
+  private:
+    alignas(arpg::assets::AssetManager) std::array<std::byte, sizeof(arpg::assets::AssetManager)> storage_{};
+    arpg::assets::AssetManager* manager_{nullptr};
 };
 
 } // namespace
@@ -139,4 +169,29 @@ TEST_CASE("M5 typed handles reject wrong managers and prior epochs", "[unit][m5]
     const auto reloaded = first.load<arpg::assets::ShaderAsset>(shader_id);
     REQUIRE(reloaded);
     CHECK(reloaded.value() != handle.value());
+}
+
+TEST_CASE("M5 AssetManager lifetime identity survives deterministic address reuse", "[unit][m5][headless]") {
+    RuntimeFixture fixture;
+    const auto shader_id = id("11111111-1111-4111-8111-111111111111");
+    fixture.add(shader_id, arpg::assets::AssetType::shader, arpg::assets::ShaderAsset{.spirv = {0x07230203U}},
+                "proof.vert.glsl");
+    const auto catalog = arpg::assets::AssetCatalog::create(fixture.records);
+    REQUIRE(catalog);
+
+    AssetManagerStorage storage;
+    auto& first = storage.construct(catalog.value(), fixture.store);
+    const auto* const reused_address = &first;
+    const auto stale = first.load<arpg::assets::ShaderAsset>(shader_id);
+    REQUIRE(stale);
+    REQUIRE(first.get(stale.value()) != nullptr);
+
+    storage.reset();
+    auto& second = storage.construct(catalog.value(), fixture.store);
+    REQUIRE(&second == reused_address);
+    const auto current = second.load<arpg::assets::ShaderAsset>(shader_id);
+    REQUIRE(current);
+
+    CHECK(second.get(stale.value()) == nullptr);
+    CHECK(second.get(current.value()) != nullptr);
 }

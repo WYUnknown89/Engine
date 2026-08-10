@@ -231,6 +231,18 @@ arpg_enable_project_warnings(arpg_m3_ecs_benchmark)
 arpg_register_format_sources(${ARPG_M3_ECS_BENCHMARK_SOURCES})
 
 if(ARPG_BUILD_DESKTOP_CLIENT)
+    add_executable(arpg_m5_lifetime_token_tests unit/m5_lifetime_token_tests.cpp)
+    target_link_libraries(
+        arpg_m5_lifetime_token_tests
+        PRIVATE
+            arpg::project_options
+            arpg::core_engine
+            Catch2::Catch2WithMain
+    )
+    arpg_enable_project_warnings(arpg_m5_lifetime_token_tests)
+    arpg_register_format_sources(unit/m5_lifetime_token_tests.cpp)
+    catch_discover_tests(arpg_m5_lifetime_token_tests PROPERTIES LABELS "unit;m5;renderer")
+
     set(ARPG_M4_RENDERER_POLICY_SOURCES
         unit/m4_renderer_policy_tests.cpp
     )

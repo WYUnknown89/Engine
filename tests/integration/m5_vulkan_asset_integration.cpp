@@ -123,6 +123,35 @@ namespace {
     renderer->shutdown();
     const auto after_shutdown_statistics = renderer->statistics();
     renderer.reset();
+
+    auto replacement_result = arpg::renderer::create_renderer({
+        .platform = *platform,
+        .logger = logger,
+        .shaders = {.vertex = assets.get(vertex.value())->spirv, .fragment = assets.get(fragment.value())->spirv},
+    });
+    if (!replacement_result.succeeded()) {
+        std::fprintf(stderr, "replacement_renderer_error=%s\n", replacement_result.message.c_str());
+        return 1;
+    }
+    auto replacement = std::move(replacement_result.renderer);
+    const auto replacement_mesh =
+        replacement->upload_mesh(mesh_id, mesh_record->body_digest, *assets.get(mesh.value()));
+    const auto replacement_texture =
+        replacement->upload_texture(texture_id, texture_record->body_digest, *assets.get(texture.value()));
+    if (!replacement_mesh || !replacement_texture) {
+        std::fprintf(stderr, "replacement_gpu_upload=false\n");
+        return 1;
+    }
+    const auto wrong_owner = replacement->render({.camera = arpg::renderer::make_m4_smoke_camera(aspect),
+                                                  .mesh = mesh_upload.handle,
+                                                  .texture = texture_upload.handle});
+    const auto wrong_owner_rejected = replacement_mesh.handle != mesh_upload.handle &&
+                                      replacement_texture.handle != texture_upload.handle &&
+                                      wrong_owner.disposition == arpg::renderer::FrameDisposition::fatal_error &&
+                                      wrong_owner.error == arpg::renderer::RendererError::invalid_handle;
+    replacement->shutdown();
+    replacement.reset();
+
     const auto lifetime = swapchain_lifetime_observations();
     const auto lifetime_balanced = lifetime.swapchains_created == lifetime.swapchains_destroyed &&
                                    lifetime.image_resource_sets_created == lifetime.image_resource_sets_destroyed;
@@ -136,13 +165,14 @@ namespace {
                         after_shutdown_statistics.resident_textures == 0U &&
                         invalid.disposition == arpg::renderer::FrameDisposition::fatal_error &&
                         invalid.error == arpg::renderer::RendererError::invalid_handle && validation_ok &&
-                        lifetime_balanced;
+                        wrong_owner_rejected && lifetime_balanced;
     std::printf("m5_vulkan_asset_integration cooked_assets=4 imported=%zu written=%zu duplicate_cache=true "
-                "conflict_rejected=true invalid_handle_rejected=%s presented=%llu validation_errors=%llu "
+                "conflict_rejected=true invalid_handle_rejected=%s wrong_owner_rejected=%s "
+                "presented=%llu validation_errors=%llu "
                 "resident_before=1/1 resident_after=%u/%u lifetime_balanced=%s passed=%s\n",
                 cook.value().imported, cook.value().written,
                 invalid.error == arpg::renderer::RendererError::invalid_handle ? "true" : "false",
-                static_cast<unsigned long long>(statistics.presented_frames),
+                wrong_owner_rejected ? "true" : "false", static_cast<unsigned long long>(statistics.presented_frames),
                 static_cast<unsigned long long>(statistics.validation_errors),
                 after_shutdown_statistics.resident_meshes, after_shutdown_statistics.resident_textures,
                 lifetime_balanced ? "true" : "false", passed ? "true" : "false");

@@ -1,5 +1,6 @@
 #include "arpg/renderer/renderer.hpp"
 
+#include "arpg/core/detail/lifetime_token.hpp"
 #include "arpg/logging/logger.hpp"
 #include "arpg/platform/desktop_platform.hpp"
 #include "arpg/platform/vulkan_surface_capability.hpp"
@@ -303,7 +304,7 @@ class Renderer::Impl {
         : platform_(create_info.platform), logger_(create_info.logger),
           vertex_shader_(create_info.shaders.vertex.begin(), create_info.shaders.vertex.end()),
           fragment_shader_(create_info.shaders.fragment.begin(), create_info.shaders.fragment.end()),
-          swapchain_(&cpu_resource_), owner_token_(reinterpret_cast<std::uintptr_t>(this)) {}
+          swapchain_(&cpu_resource_), owner_token_(core::detail::acquire_lifetime_token()) {}
 
     ~Impl() { shutdown(); }
 
@@ -418,7 +419,7 @@ class Renderer::Impl {
     std::vector<GpuMeshResource> meshes_{};
     std::vector<GpuTextureResource> textures_{};
     SwapchainState swapchain_;
-    std::uintptr_t owner_token_{0U};
+    std::uint64_t owner_token_{0U};
     bool initialized_{false};
     bool fatal_{false};
     bool surface_recovery_attempted_{false};

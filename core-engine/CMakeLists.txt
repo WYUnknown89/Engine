@@ -30,6 +30,7 @@ set(ARPG_CORE_ENGINE_HEADERS
     include/arpg/assets/virtual_path.hpp
     include/arpg/core/assert.hpp
     include/arpg/core/build_info.hpp
+    include/arpg/core/detail/lifetime_token.hpp
     include/arpg/ecs/component_type_id.hpp
     include/arpg/ecs/entity.hpp
     include/arpg/ecs/registry.hpp

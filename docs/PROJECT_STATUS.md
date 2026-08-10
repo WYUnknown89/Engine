@@ -6,17 +6,17 @@
 
 ## Status
 
-**Implementation in progress / Windows CI correction pending verification**
+**Implementation in progress / owner-lifetime review remediation pending CI**
 
 M0 through M4 are complete. M5 implementation is underway on the approved
-`m5-asset-pipeline` branch. The published branch is seven commits ahead of
-`origin/main` at `38f77fac304c1cddbf0beee6f0ada7ed83e9458f`. GitHub Actions run
-[31186514080](https://github.com/WYUnknown89/Engine/actions/runs/31186514080)
-passed all five Linux jobs and the Windows MSVC configure/build, then passed
-111/113 Windows tests. The two failures exposed a non-portable case-collision
-fixture and eager successful-result error storage. Both narrow corrections are
-validated locally and are not yet pushed, so Windows CI confirmation remains
-open. M5 is not complete.
+`m5-asset-pipeline` branch. The published branch is eight commits ahead of
+`origin/main` at `eb0368aa312ea73c92adbbee0264ee5bf49c840f`. GitHub Actions run
+[31192429216](https://github.com/WYUnknown89/Engine/actions/runs/31192429216)
+passed all six required jobs, including Windows MSVC Debug, and confirms the
+previous portability corrections. Independent review then identified an
+owner-lifetime ABA defect in CPU and GPU runtime handles. The narrow remediation
+is validated locally but remains unpushed and therefore has no CI result. M5 is
+not complete.
 
 ## Current Branch
 
@@ -28,9 +28,10 @@ open. M5 is not complete.
 
 ## Latest Validation Checkpoints
 
-- `38f77fac304c1cddbf0beee6f0ada7ed83e9458f` – current published M5 branch
-  tip; all five Linux jobs and the Windows MSVC build passed in run 31186514080,
-  while two Windows tests exposed portability defects now corrected locally.
+- `eb0368aa312ea73c92adbbee0264ee5bf49c840f` – current published M5 branch
+  tip; [Engine validation run 31192429216](https://github.com/WYUnknown89/Engine/actions/runs/31192429216)
+  passed Ubuntu GCC Debug, Linux GLFW Client Smoke, Ubuntu Clang Debug, Ubuntu
+  GCC Release, Ubuntu GCC Headless Debug, and Windows MSVC Debug.
 - `283d5bca748eaf73d7b42d66fba763272fa5881f` – M4 finalization on `main`,
   following the M4 merge; the M4-complete baseline passed final
   [Engine validation run 30252354381](https://github.com/WYUnknown89/Engine/actions/runs/30252354381).
@@ -107,23 +108,31 @@ open. M5 is not complete.
 
 ### M5 current local validation
 
-- Focused failure-contract suite: passed, 7/7 tests; complete M5 suite passed
-  23/23 tests
+- Focused typed-handle, wrong-manager, clear/epoch, deterministic address-reuse,
+  renderer-lifetime, and wrong-renderer checks passed; the complete named M5
+  CTest suite passed 25/25 tests
 - Prepared cached-access proof: `operations=300000 allocations=0 io_reads=0`
   with `checksum=22500000`
-- GCC Debug: fresh configured and built with at most two jobs; passed 116/116 CTest
+- GCC Debug: fresh configured and built with at most two jobs; passed 118/118 CTest
   cases
-- Clang Debug: fresh configured and built with at most two jobs; passed 116/116 CTest
+- Clang Debug: fresh configured and built with at most two jobs; passed 118/118 CTest
   cases
-- GCC Release: fresh configured and built with at most two jobs; passed 115/115
+- GCC Release: fresh configured and built with at most two jobs; passed 117/117
   CTest cases
 - GCC Headless Debug: fresh configured and built with at most two jobs; passed
-  72/72 CTest cases
-- `format-check`, `tidy`, and `git diff --check`: passed; the latest single tidy
-  process peaked at approximately 358 MiB observed RSS
+  73/73 CTest cases with renderer/Vulkan dependencies absent
+- Deterministic cook checks passed 3/3, and two isolated clean cooks produced
+  byte-identical directory trees
+- Forced-Lavapipe M4 and M5 Vulkan integrations passed with validation enabled,
+  zero validation errors, and balanced lifetimes. Peak RSS was approximately
+  168 MiB and 156 MiB respectively; the M5 integration rejected handles from a
+  destroyed renderer after a replacement uploaded equivalent slots
+- `format-check`, `tidy` across 60 registered source files, and
+  `git diff --check`: passed
 - Windows MSVC tests have not been rerun locally because no suitable MSVC
-  environment is available; GitHub Actions verification is required after the
-  local commit is pushed
+  environment is available. Run 31192429216 is authoritative for the published
+  parent commit; remediation CI verification is required after the local commit
+  is pushed
 
 ### GitHub Actions
 
@@ -134,22 +143,14 @@ open. M5 is not complete.
 
 ### M5 current branch validation
 
-- [Engine validation run 31186514080](https://github.com/WYUnknown89/Engine/actions/runs/31186514080)
-  passed Ubuntu GCC Debug, Ubuntu Clang Debug with format/tidy, Ubuntu GCC
-  Release, Ubuntu GCC Headless Debug, and Linux GLFW Client Smoke
-- Windows MSVC Debug configured and built successfully, then passed 111/113
-  CTest cases
-- `M5 discovery rejects case collisions and orphan metadata deterministically`
-  failed because the case-insensitive filesystem could not create two distinct
-  `proof.png`/`Proof.png` source files
-- `M5 prepared asset access allocates and reads nothing` reported
-  `operations=300000 allocations=100000 io_reads=0`; successful cached loads
-  eagerly constructed an otherwise-unused `AssetError` containing a string
-- Local collision coverage now passes synthetic candidate aliases through the
-  same internal validator used by discovery, and orphan metadata uses a
-  platform-valid filesystem fixture
-- Local `AssetResult<T>` and `AssetResult<void>` success storage now leaves the
-  optional error state disengaged; failure code and message behavior is retained
+- [Engine validation run 31192429216](https://github.com/WYUnknown89/Engine/actions/runs/31192429216)
+  passed all six required jobs: Ubuntu GCC Debug, Linux GLFW Client Smoke,
+  Ubuntu Clang Debug with format/tidy, Ubuntu GCC Release, Ubuntu GCC Headless
+  Debug, and Windows MSVC Debug
+- The prior host-independent case-collision fixture and inactive successful
+  `AssetResult` error-storage corrections are pushed and confirmed by that run
+- The current owner-lifetime remediation is local and unpushed; no GitHub
+  Actions result is claimed for it
 
 ### M3 final validation
 
@@ -230,18 +231,19 @@ available.
 
 ## M5 Blockers
 
-Windows MSVC test verification of the two local portability corrections,
-followed by a clean branch CI run and independent review. M5 remains in
-progress; no closure or milestone-completion claim has been made.
+The locally validated owner-lifetime ABA remediation requires a pushed six-job
+GitHub Actions run and independent review. M5 remains in progress; no closure
+or milestone-completion claim has been made.
 
 ## Last Issue Identified
 
-The current published M5 branch builds under Windows MSVC but has two failing
-tests. The case-collision fixture relied on filesystem entries that cannot
-coexist on the normal Windows runner, while every cached successful load
-constructed `AssetError::message` and incurred one MSVC Debug allocation. The
-local corrections use host-independent synthetic alias validation and inactive
-optional error storage on success, and await Windows CI verification.
+Independent review found that `AssetManager` and `Renderer::Impl` derived owner
+tokens from `this`. Reconstructing an owner at the same address could reproduce
+the owner/slot/epoch or owner/index/generation tuple and revive a destroyed
+lifetime's handle. The local correction assigns a nonzero process-local atomic
+lifetime token once per owner construction, terminates before token wrap, and
+adds deterministic same-storage regressions plus wrong-renderer Vulkan
+coverage. It awaits branch CI and independent review.
 
 ## Exact Next Action
 
@@ -260,8 +262,8 @@ implementation or closure work.
 **M5 – Asset Pipeline**
 
 **IN PROGRESS.** The approved M5 implementation exists on
-`m5-asset-pipeline`. Windows CI confirmation and independent review remain open;
-M5 must not be marked complete or advanced until those gates pass.
+`m5-asset-pipeline`. Owner-lifetime remediation CI and independent review remain
+open; M5 must not be marked complete or advanced until those gates pass.
 
 ## Agent Handover Instructions
 

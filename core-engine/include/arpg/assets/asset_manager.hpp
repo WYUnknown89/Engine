@@ -22,9 +22,9 @@ template <typename T> class AssetHandle {
 
   private:
     static constexpr std::size_t invalid_slot = static_cast<std::size_t>(-1);
-    constexpr AssetHandle(const std::uintptr_t owner_token, const std::size_t slot, const std::uint64_t epoch) noexcept
+    constexpr AssetHandle(const std::uint64_t owner_token, const std::size_t slot, const std::uint64_t epoch) noexcept
         : owner_token_(owner_token), slot_(slot), epoch_(epoch) {}
-    std::uintptr_t owner_token_{0U};
+    std::uint64_t owner_token_{0U};
     std::size_t slot_{invalid_slot};
     std::uint64_t epoch_{0U};
     friend class AssetManager;
@@ -80,7 +80,7 @@ class AssetManager {
     std::shared_ptr<const IAssetStore> store_;
     std::vector<Slot> slots_{};
     std::unordered_map<AssetId, std::size_t, AssetIdHash> loaded_{};
-    std::uintptr_t owner_token_{0U};
+    std::uint64_t owner_token_{0U};
     std::uint64_t epoch_{1U};
     bool retired_{false};
 };
